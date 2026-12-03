@@ -1,0 +1,15 @@
+{
+  "name": "生活サポート",
+  "short_name": "生活サポート",
+  "description": "乗り換え・降車通知とお昼のお店提案",
+  "lang": "ja",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f7f5",
+  "theme_color": "#1f6f5c",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
