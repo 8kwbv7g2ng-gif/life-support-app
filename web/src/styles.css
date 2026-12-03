@@ -62,7 +62,7 @@ h1, h2 { margin: 0; }
 .block { display: block; }
 
 /* ---- バッジ（色だけでなく文字で状態を示す） ---- */
-.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; border: 1px solid currentColor; white-space: nowrap; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; border: 1px solid currentColor; max-width: 100%; overflow-wrap: anywhere; }
 .badge-neutral { color: var(--muted); }
 .badge-info { color: var(--info); }
 .badge-ok { color: var(--ok); }

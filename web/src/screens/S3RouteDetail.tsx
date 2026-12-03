@@ -3,10 +3,10 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { findOverlap, useApp } from '../state/AppState';
 import { Badge, Banner, Card, PageHeader } from '../components/ui';
-import { buildTripSchedule } from '../domain/rules';
-import type { RouteOption, TripPlan } from '../domain/types';
-import { KIND_LABEL } from '../domain/templates';
-import { serviceDate } from '../domain/time';
+import { buildTripSchedule } from '@life-support/shared';
+import type { RouteOption, TripPlan } from '@life-support/shared';
+import { KIND_LABEL } from '@life-support/shared';
+import { serviceDate } from '@life-support/shared';
 
 export function S3RouteDetail() {
   const { routeId } = useParams();
@@ -16,6 +16,8 @@ export function S3RouteDetail() {
   const [alighting, setAlighting] = useState(app.state.settings.alightingNotify);
   const [before, setBefore] = useState(app.state.settings.notifyBeforeMin);
   const [confirmReplace, setConfirmReplace] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   // プレビューは実際の通知と同じテンプレート関数で作る（画面設計 4章）
   const preview = useMemo(() => {
@@ -34,13 +36,21 @@ export function S3RouteDetail() {
   }
 
   const overlap = findOverlap(app.tripsToday, route);
-  const register = () => {
+  const register = async () => {
     if (overlap && !confirmReplace) {
       setConfirmReplace(true);
       return;
     }
-    app.registerTrip(route, { alightingNotify: alighting, notifyBeforeMin: before });
-    navigate('/', { replace: true });
+    setSaving(true);
+    setError(null);
+    try {
+      await app.registerTrip(route, { alightingNotify: alighting, notifyBeforeMin: before });
+      navigate('/', { replace: true });
+    } catch (e) {
+      setError(`登録できませんでした（${(e as Error).message}）`);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -106,9 +116,10 @@ export function S3RouteDetail() {
           時間が重なる移動（{overlap.legs[0].from} → {overlap.destination.station} {overlap.legs[0].dep}発）があります。置き換えますか？
         </Banner>
       )}
+      {error && <Banner tone="danger">{error}</Banner>}
       <div className="actions sticky">
         {confirmReplace && <button className="btn" onClick={() => setConfirmReplace(false)}>やめる</button>}
-        <button className="btn primary" onClick={register}>{confirmReplace ? '置き換えて通知する' : 'この経路で通知する'}</button>
+        <button className="btn primary" disabled={saving} onClick={register}>{confirmReplace ? '置き換えて通知する' : 'この経路で通知する'}</button>
       </div>
     </div>
   );

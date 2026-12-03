@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS } from '../../config/defaultSettings';
-import { alightBefore, lunchSuggest, transferBefore } from '../templates';
-import { buildTripSchedule, decideLunch, decideSend, estimatedSection, rankShops } from '../rules';
-import { serviceDate, inRange } from '../time';
-import type { LunchContext, Shop, TripPlan } from '../types';
+import raw from '../../../docs/settings.json';
+import { alightBefore, lunchSuggest, transferBefore } from '../src/templates';
+import {
+  applyDelayCorrection,
+  buildTripSchedule,
+  decideLunch,
+  decideSend,
+  delayNotifications,
+  estimatedSection,
+  rankShops,
+} from '../src/rules';
+import { serviceDate, inRange, zonedTimestamp } from '../src/time';
+import { mergeSettings, settingsFromJson, type SettingsJson } from '../src/settings';
+import type { LunchContext, Shop, TripPlan } from '../src/types';
+
+const DEFAULT_SETTINGS = settingsFromJson(raw as SettingsJson);
 
 const trip: TripPlan = {
   tripId: 't1',
@@ -117,5 +128,57 @@ describe('お昼（3章）', () => {
     ];
     const r = rankShops({ shops, settings: DEFAULT_SETTINGS, ctx, now: '11:30', recentlyChosenIds: [], blockedIds: [], notChosenLastTimeIds: [] });
     expect(r.map((s) => s.id)).toEqual(['b', 'f', 'e']);
+  });
+});
+
+describe('遅れの補正（2-2）', () => {
+  const schedule = buildTripSchedule(trip, DEFAULT_SETTINGS);
+  it('2分未満の変化は反映しない', () => {
+    const r = applyDelayCorrection(trip, schedule, 1, DEFAULT_SETTINGS, '12:05');
+    expect(r.applied).toBe(false);
+    expect(r.postponed).toEqual([]);
+  });
+  it('遅れたら未送信の予約を後ろへずらす', () => {
+    const r = applyDelayCorrection(trip, schedule, 2, DEFAULT_SETTINGS, '12:05');
+    expect(r.applied).toBe(true);
+    expect(r.postponed.map((p) => [p.from, p.to])).toEqual([['12:08', '12:10'], ['12:38', '12:40']]);
+    expect(r.postponed[1].rendered.body).toBe('12:42着予定。南口が近いです。');
+  });
+  it('遅れが減っても早めない', () => {
+    const delayedTrip = { ...trip, delayMin: 6 };
+    const delayedSchedule = buildTripSchedule(delayedTrip, DEFAULT_SETTINGS);
+    const r = applyDelayCorrection(delayedTrip, delayedSchedule, 0, DEFAULT_SETTINGS, '12:05');
+    expect(r.applied).toBe(true);
+    expect(r.delayMin).toBe(0);
+    expect(r.postponed).toEqual([]);
+  });
+  it('送信済みの通知は動かさない', () => {
+    const sent = schedule.map((n, i) => (i === 0 ? { ...n, sentAt: '12:08' } : n));
+    const r = applyDelayCorrection(trip, sent, 3, DEFAULT_SETTINGS, '12:09');
+    expect(r.postponed.map((p) => p.id)).toEqual(['t1:alight:三鷹']);
+  });
+  it('乗り継げない遅延なら遅延通知を追加し、到着遅れの通知は出さない', () => {
+    const r = applyDelayCorrection(trip, schedule, 8, DEFAULT_SETTINGS, '12:05');
+    expect(r.added.map((n) => n.kind)).toEqual(['delay_missed']);
+    expect(r.added[0].rendered.title).toBe('12:16のJR中央線快速に間に合いません');
+  });
+  it('同じ遅延通知は1回だけ', () => {
+    const late = { ...trip, transfers: [], legs: [trip.legs[1]], delayMin: 6 };
+    const first = delayNotifications(late, DEFAULT_SETTINGS, [], '12:20');
+    expect(first.map((n) => n.kind)).toEqual(['delay_late']);
+    expect(delayNotifications(late, DEFAULT_SETTINGS, first.map((n) => n.id), '12:21')).toEqual([]);
+  });
+});
+
+describe('日時と設定', () => {
+  it('4:00より前の時刻は翌日の暦日', () => {
+    expect(zonedTimestamp('2026-12-03', '12:08').toISOString()).toBe('2026-12-03T03:08:00.000Z');
+    expect(zonedTimestamp('2026-12-03', '00:30').toISOString()).toBe('2026-12-03T15:30:00.000Z');
+  });
+  it('設定の部分更新', () => {
+    const m = mergeSettings(DEFAULT_SETTINGS, { notifyBeforeMin: 3, lunch: { budgetMaxYen: 1200 } });
+    expect(m.notifyBeforeMin).toBe(3);
+    expect(m.lunch.budgetMaxYen).toBe(1200);
+    expect(m.lunch.windowStart).toBe('11:30');
   });
 });

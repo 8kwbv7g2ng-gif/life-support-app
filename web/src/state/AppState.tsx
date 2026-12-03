@@ -1,6 +1,9 @@
-// 画面の状態。本番ではサーバーが正で、ここはその表示用キャッシュになる。
-// いまはサーバーの代わりに localStorage へ保存し、30秒ごとの「モックのスケジューラ」で
-// 予定時刻を過ぎた通知を送る（本番ではサーバーのジョブが行う。docs/architecture.md 3-1）。
+// 画面の状態。
+// - モック（既定）：サーバーの代わりに localStorage へ保存し、30秒ごとの「モックのスケジューラ」で
+//   予定時刻を過ぎた通知を送る。
+// - サーバー接続（VITE_API_MODE=server）：設定・移動・お休み・履歴はサーバーが正。ここは表示用の
+//   キャッシュで、起動時と30秒ごとにサーバーから読み直す。通知はサーバーが Web Push で送る。
+//   お昼の提案はサーバー側が未実装のため、どちらのモードでも端末内で動く（通知は送らない）。
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DEFAULT_SETTINGS } from '../config/defaultSettings';
 import type {
@@ -17,11 +20,20 @@ import type {
   TripFeedback,
   TripPlan,
   TripRecord,
-} from '../domain/types';
-import { buildTripSchedule, decideSend, priorityOf, tripStateAt } from '../domain/rules';
-import { delayLate, delayMissed } from '../domain/templates';
-import { addMin, nextBoundary, nowHHMM, serviceDate, toMin } from '../domain/time';
-import { services } from '../services';
+} from '@life-support/shared';
+import {
+  buildTripSchedule,
+  decideSend,
+  delayNotifications,
+  nextBoundary,
+  nowHHMM,
+  priorityOf,
+  serviceDate,
+  toMin,
+  tripStateAt,
+} from '@life-support/shared';
+import { services, serverMode } from '../services';
+import { api, type TripView } from '../services/api';
 
 const KEY = 'lsa-state-v1';
 
@@ -150,6 +162,9 @@ export interface Toast {
 
 interface AppApi {
   state: PersistedState;
+  /** サーバー接続時：最後の同期の失敗内容 */
+  syncError?: string;
+  serverMode: boolean;
   now: string;
   toasts: Toast[];
   dismissToast(id: number): void;
@@ -158,8 +173,9 @@ interface AppApi {
   setLunchSettings(patch: Partial<AppSettings['lunch']>): void;
   completeOnboarding(): void;
   setSearch(q: RouteQuery, results: RouteOption[]): void;
-  registerTrip(route: RouteOption, opts: { alightingNotify: boolean; notifyBeforeMin: number }): TripPlan;
-  replaceTripRoute(tripId: string, route: RouteOption): void;
+  registerTrip(route: RouteOption, opts: { alightingNotify: boolean; notifyBeforeMin: number }): Promise<TripPlan>;
+  /** 遅延時の代替経路に切り替える。新しい移動のIDを返す（モックでは同じID） */
+  replaceTripRoute(tripId: string, route: RouteOption): Promise<string>;
   stopTrip(tripId: string): void;
   setFeedback(tripId: string, fb: TripFeedback): void;
   setDelay(tripId: string, delayMin: number): void;
@@ -180,8 +196,56 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<PersistedState>(() => rollover(load()));
   const [now, setNow] = useState(nowHHMM());
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [syncError, setSyncError] = useState<string>();
   const stateRef = useRef(state);
   stateRef.current = state;
+  const settingsTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  /** サーバーへの書き込み。失敗したら帯で知らせ、次の同期でサーバーの状態に戻る */
+  const remote = useCallback(async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
+    if (!serverMode) return undefined;
+    try {
+      const r = await fn();
+      setSyncError(undefined);
+      return r;
+    } catch (e) {
+      setSyncError(`サーバーに保存できませんでした（${(e as Error).message}）`);
+      return undefined;
+    }
+  }, []);
+
+  /** サーバー接続時：サーバーの状態を読み直す */
+  const sync = useCallback(async () => {
+    if (!serverMode) return;
+    try {
+      const [settings, today, summary, history] = await Promise.all([
+        api.getSettings(),
+        api.tripsToday(),
+        api.today(),
+        api.history(14),
+      ]);
+      setState((s) => ({
+        ...s,
+        settings,
+        dayOff: summary.dayOff ?? undefined,
+        sentCount: { date: summary.serviceDate, count: summary.sentCountPriority23 },
+        trips: today.trips.map((v) => v.trip),
+        schedule: today.trips.flatMap((v) => v.notifications),
+        tripHistory: history.trips.filter((t) => t.date !== summary.serviceDate),
+      }));
+      setSyncError(undefined);
+    } catch (e) {
+      setSyncError(`サーバーとつながりません（${(e as Error).message}）。表示は最後に読んだ内容です`);
+    }
+  }, []);
+
+  const mergeTrip = useCallback((v: TripView) => {
+    setState((s) => ({
+      ...s,
+      trips: [...s.trips.filter((t) => t.tripId !== v.trip.tripId), v.trip],
+      schedule: [...s.schedule.filter((n) => n.tripId !== v.trip.tripId), ...v.notifications],
+    }));
+  }, []);
 
   useEffect(() => {
     localStorage.setItem(KEY, JSON.stringify(state));
@@ -206,11 +270,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [pushToast],
   );
 
-  // ---- モックのスケジューラ（本番はサーバー側） ----
+  // ---- モックのスケジューラ（サーバー接続時は、サーバーから読み直すだけ） ----
   useEffect(() => {
     const tick = async () => {
       const t = nowHHMM();
       setNow(t);
+      if (serverMode) {
+        await sync();
+        return;
+      }
       const s = rollover(stateRef.current);
       const due = s.schedule.filter((n) => !n.sentAt && toMin(n.scheduledAt) <= toMin(t));
       const trips = s.trips.map((trip) => ({ ...trip, state: tripStateAt(trip, t) }));
@@ -237,21 +305,28 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     tick();
     const id = setInterval(tick, 30_000);
     return () => clearInterval(id);
-  }, [send]);
+  }, [send, sync]);
 
-  const api = useMemo<AppApi>(() => {
+  const app = useMemo<AppApi>(() => {
     const today = serviceDate();
     return {
       state,
       now,
       toasts,
+      syncError,
+      serverMode,
       dismissToast: (id) => setToasts((t) => t.filter((x) => x.id !== id)),
       update,
       send,
       tripsToday: state.trips.filter((t) => t.date === today),
-      setSettings: (patch) => update((s) => ({ ...s, settings: { ...s.settings, ...patch } })),
-      setLunchSettings: (patch) =>
-        update((s) => ({ ...s, settings: { ...s.settings, lunch: { ...s.settings.lunch, ...patch } } })),
+      setSettings: (patch) => {
+        update((s) => ({ ...s, settings: { ...s.settings, ...patch } }));
+        saveSettingsSoon();
+      },
+      setLunchSettings: (patch) => {
+        update((s) => ({ ...s, settings: { ...s.settings, lunch: { ...s.settings.lunch, ...patch } } }));
+        saveSettingsSoon();
+      },
       completeOnboarding: () => update((s) => ({ ...s, onboarded: true })),
       setSearch: (q, results) =>
         update((s) => ({
@@ -260,7 +335,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           searchResults: results,
           recentQueries: [q, ...s.recentQueries.filter((r) => !(r.from === q.from && r.to === q.to))].slice(0, 5),
         })),
-      registerTrip: (route, opts) => {
+      registerTrip: async (route, opts) => {
+        if (serverMode) {
+          // 時間が重なる移動の確認は S3 で済ませているので、置き換えを許す
+          const v = await api.registerTrip(route, { ...opts, replaceOverlapping: true });
+          await sync();
+          mergeTrip(v);
+          return v.trip;
+        }
         const trip: TripPlan = {
           tripId: `t_${today.replace(/-/g, '')}_${route.dep.replace(':', '')}_${Math.floor(Math.random() * 1000)}`,
           date: today,
@@ -289,7 +371,18 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         });
         return trip;
       },
-      replaceTripRoute: (tripId, route) =>
+      replaceTripRoute: async (tripId, route) => {
+        if (serverMode) {
+          const cur = stateRef.current.trips.find((t) => t.tripId === tripId);
+          await remote(() => api.stopTrip(tripId));
+          const v = await api.registerTrip(route, {
+            alightingNotify: cur?.alightingNotify ?? stateRef.current.settings.alightingNotify,
+            notifyBeforeMin: cur?.notifyBeforeMin ?? stateRef.current.settings.notifyBeforeMin,
+            replaceOverlapping: true,
+          });
+          await sync();
+          return v.trip.tripId;
+        }
         update((s) => {
           const trips = s.trips.map((t) =>
             t.tripId === tripId
@@ -300,15 +393,22 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           const sent = s.schedule.filter((n) => n.tripId === tripId && n.sentAt);
           const fresh = buildTripSchedule(trip, s.settings).filter((n) => !sent.some((x) => x.id === n.id));
           return { ...s, trips, schedule: [...s.schedule.filter((n) => n.tripId !== tripId), ...sent, ...fresh] };
-        }),
-      stopTrip: (tripId) =>
-        update((s) => ({ ...s, trips: s.trips.map((t) => (t.tripId === tripId ? { ...t, state: 'stopped' } : t)) })),
-      setFeedback: (tripId, fb) =>
+        });
+        return tripId;
+      },
+      stopTrip: (tripId) => {
+        update((s) => ({ ...s, trips: s.trips.map((t) => (t.tripId === tripId ? { ...t, state: 'stopped' } : t)) }));
+        remote(() => api.stopTrip(tripId)).then((v) => v && mergeTrip(v));
+      },
+      setFeedback: (tripId, fb) => {
+        remote(() => api.feedback(tripId, fb));
         update((s) => ({
           ...s,
           trips: s.trips.map((t) => (t.tripId === tripId ? { ...t, feedback: fb } : t)),
           tripHistory: s.tripHistory.map((r) => (r.tripId === tripId ? { ...r, feedback: fb } : r)),
-        })),
+        }));
+      },
+      // モック専用（サーバー接続時は、相方エージェントがサーバーへ遅れを報告する）
       setDelay: (tripId, delayMin) =>
         update((s) => {
           const trips = s.trips.map((t) => (t.tripId === tripId ? { ...t, delayMin } : t));
@@ -321,13 +421,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             if (!r || toMin(r.scheduledAt) <= toMin(n.scheduledAt)) return n;
             return toMin(r.scheduledAt) - toMin(n.scheduledAt) >= 2 ? r : n;
           });
-          return { ...s, trips, schedule: [...schedule, ...delayNotifications(trip, s.settings, schedule)] };
+          const added = delayNotifications(trip, s.settings, schedule.map((n) => n.id), nowHHMM());
+          return { ...s, trips, schedule: [...schedule, ...added] };
         }),
-      setDayOff: (scope) =>
+      setDayOff: (scope) => {
         update((s) => ({
           ...s,
           dayOff: scope ? { scope, until: nextBoundary().toISOString() } : undefined,
-        })),
+        }));
+        remote(() => api.setDayOff(scope)).then((r) => r && update((s) => ({ ...s, dayOff: r.dayOff ?? undefined })));
+      },
       setLunchToday: (rec) => update((s) => ({ ...s, lunchToday: rec })),
       reactLunch: (reaction, shopId) =>
         update((s) => (s.lunchToday ? { ...s, lunchToday: { ...s.lunchToday, reaction, chosenShopId: shopId } } : s)),
@@ -346,60 +449,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setState(initialState());
       },
     };
-  }, [state, now, toasts, update, send]);
-
-  return <Ctx.Provider value={api}>{children}</Ctx.Provider>;
-}
-
-/** 遅延の通知（詳細設計 2-3）。乗り継げない／到着が5分以上遅れる。同じ内容は1回だけ */
-function delayNotifications(trip: TripPlan, settings: AppSettings, schedule: ScheduledNotification[]): ScheduledNotification[] {
-  const out: ScheduledNotification[] = [];
-  const now = nowHHMM();
-  const exists = (id: string) => schedule.some((n) => n.id === id);
-  const missedIdx = trip.transfers.findIndex((t) => toMin(t.arr) + trip.delayMin + (t.walkMin ?? 0) > toMin(t.dep));
-  if (missedIdx >= 0) {
-    const t = trip.transfers[missedIdx];
-    const id = `${trip.tripId}:delay_missed:${t.station}`;
-    if (!exists(id)) {
-      out.push({
-        id,
-        tripId: trip.tripId,
-        kind: 'delay_missed',
-        station: t.station,
-        scheduledAt: now,
-        rendered: delayMissed({
-          tripId: trip.tripId,
-          depTime: t.dep,
-          nextLine: trip.legs[missedIdx + 1].line,
-          delayedLine: trip.legs[missedIdx].line,
-          delayMin: trip.delayMin,
-          // 代替経路は S4 で再検索して表示する（本番はサーバーが再検索して文面に入れる）
-        }),
-      });
+    function saveSettingsSoon() {
+      if (!serverMode) return;
+      // 入力のたびに送らないよう、まとめて送る（サーバーの設定がそのまま正になる）
+      clearTimeout(settingsTimer.current);
+      settingsTimer.current = setTimeout(() => {
+        remote(() => api.putSettings(stateRef.current.settings));
+      }, 600);
     }
-    return out; // 乗り継げない通知を出したばかりのときは、到着遅れの通知は出さない
-  }
-  if (settings.delayCriterion === 'missed_or_5min' && trip.delayMin >= 5) {
-    const last = trip.legs[trip.legs.length - 1];
-    const id = `${trip.tripId}:delay_late:${trip.delayMin >= 15 ? 2 : 1}`;
-    if (!exists(id)) {
-      out.push({
-        id,
-        tripId: trip.tripId,
-        kind: 'delay_late',
-        station: last.to,
-        scheduledAt: now,
-        rendered: delayLate({
-          tripId: trip.tripId,
-          lateMin: trip.delayMin,
-          delayedLine: last.line,
-          station: last.to,
-          newArr: addMin(last.arr, trip.delayMin),
-        }),
-      });
-    }
-  }
-  return out;
+  }, [state, now, toasts, syncError, update, send, sync, remote, mergeTrip]);
+
+  return <Ctx.Provider value={app}>{children}</Ctx.Provider>;
 }
 
 function overlaps(a: TripPlan, b: TripPlan): boolean {

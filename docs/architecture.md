@@ -1,4 +1,4 @@
-# 技術構成の提案：生活サポートWebアプリ
+# 技術構成：生活サポートWebアプリ
 
 2026-12-03 時点の提案。前提は `docs/screen-design.md` 0章の役割分担（Webアプリ／サーバー／相方エージェント）と、`docs/mvp-detailed-design.md` の仕様。
 
@@ -34,8 +34,8 @@ iPhone の Web アプリ（PWA）には次の制約がある。構成はすべ�
 
 | 担当 | やること | このリポジトリでの状態 |
 |---|---|---|
-| Webアプリ | 画面、経路の登録、設定、履歴、通知の受け取りと通知タップ後の画面 | `web/` に雛形あり（モックで動作） |
-| サーバー | 通知の予約と送信、移動プラン・お休み・記録の保存、テンプレート管理、外部APIの中継 | 未着手（インターフェースのみ `web/src/services/interfaces.ts`） |
+| Webアプリ | 画面、経路の登録、設定、履歴、通知の受け取りと通知タップ後の画面 | `web/`。モック単体でも、サーバー接続（`VITE_API_MODE=server`）でも動く |
+| サーバー | 通知の予約と送信、移動プラン・お休み・記録の保存、テンプレート管理、外部APIの中継 | `server/` に実装（3章）。外部 API の中継は未接続 |
 | 相方エージェント | 位置情報・カレンダーの取得、遅れの補正、お店検索、運行情報。結果をサーバーへ送る | 対象外（API 契約のみ本書で定義） |
 
 ## 2. Webアプリ（`web/`）
@@ -54,74 +54,89 @@ iPhone の Web アプリ（PWA）には次の制約がある。構成はすべ�
 ディレクトリ構成:
 
 ```
+packages/shared/src/            Web とサーバーで共有する純粋な TypeScript
+  types.ts                      型（設定・移動プラン・店舗・通知・記録）
+  time.ts                       時刻・4:00 区切り・日本時間の日時
+  templates.ts                  通知文テンプレート
+  rules.ts                      優先度・上限・静かな時間帯・今日はお休み・遅れの補正・お店の絞り込み
+  settings.ts                   docs/settings.json → 設定、設定の部分更新
 web/
   public/manifest.webmanifest, sw.js, icon.svg
   src/
     config/defaultSettings.ts   docs/settings.json を読み込み、初期値にする
-    domain/types.ts             型（設定・移動プラン・店舗・通知・記録）
-    domain/templates.ts         通知文テンプレート（サーバーと共有する前提の純粋関数）
-    domain/rules.ts             優先度・上限・静かな時間帯・4:00区切り・お店の絞り込み
     services/interfaces.ts      外部依存のインターフェース
     services/mock/              モック実装（経路・店舗・Push・エージェント）
-    services/index.ts           実装の切り替え口
-    state/AppState.tsx          画面の状態（今は localStorage に保存）
+    services/api.ts             サーバー API のクライアント
+    services/apiPush.ts         Web Push の購読をサーバーへ登録する
+    services/index.ts           モック／サーバーの切り替え口
+    state/AppState.tsx          画面の状態（モック時は localStorage、サーバー接続時はサーバーのキャッシュ）
     screens/S0..S8              9画面
-    components/                 下部ナビ・カード・バッジ
 ```
 
-`domain/` は DOM に依存しない純粋な TypeScript にしてあり、サーバー実装時は `packages/shared` に切り出して Web とサーバーの両方から使う（画面設計 4章「テンプレートはサーバーの1か所で管理し、通知とプレビューで同じものを使う」を満たすため）。
+画面設計 4章「テンプレートはサーバーの1か所で管理し、通知とプレビューで同じものを使う」を満たすため、テンプレートと判定は `packages/shared` に置き、サーバーの送信と画面のプレビュー（S3・S8）が同じ関数を使う。
 
-## 3. サーバー（提案、未実装）
+## 3. サーバー（`server/`）
 
 | 項目 | 選定案 | 理由 |
 |---|---|---|
 | ランタイム | Node.js 22 + TypeScript | Web とテンプレート・型を共有できる |
 | フレームワーク | Hono | 軽量。Node でもエッジでも動く |
-| DB | PostgreSQL（Supabase 等のマネージド、または Fly.io/Render） | 記録 90 日保存、通知予約のジョブ管理 |
+| DB | PostgreSQL 16（ローカルは docker compose。本番は Supabase 等のマネージド、または Fly.io/Render） | 記録 90 日保存、通知予約のジョブ管理 |
 | スケジューラ | DB を使うジョブキュー（pg-boss） | 「予約→補正で取り消して入れ直す」を DB の行で表せる。分単位の精度で十分 |
 | Web Push | `web-push`（VAPID） | iOS Safari の Web Push は標準 VAPID で届く |
-| 認証 | 単一ユーザー前提で、端末ごとのトークン（Webアプリ用・エージェント用を分ける） | MVP はユーザー本人のみ |
+| 認証 | 単一ユーザー前提で、Webアプリ用・エージェント用の 2 つの Bearer トークン（環境変数） | MVP はユーザー本人のみ。Web 用トークンはビルドに埋め込まれるため、公開前にログインの仕組みが必要 |
+| 入力検証 | zod | API の入力を型と一緒に検証する |
+| 実行 | tsx（TypeScript をそのまま実行） | 共有パッケージをビルドなしで使える |
 
 ### 3-1. 通知の予約と補正
 
-1. Web アプリが移動プランを登録すると、サーバーが乗換駅・降車駅ごとに「到着予定 − 通知タイミング（初期値 2 分）」でジョブを作る
-2. 相方エージェントが遅れ（分）を送ると、遅れが前回から 2 分以上変わった場合だけ、未送信ジョブを後ろにずらす（早めない）
-3. 送信直前に共通ルール（優先度・上限・静かな時間帯・今日はお休み・5 分以内の重なり）を判定する。このロジックは `web/src/domain/rules.ts` を共有して使う
-4. 送信結果（予約時刻・実送信時刻・遅れ・補正有無）を記録する
+1. Web アプリが移動プランを登録すると、サーバーが乗換駅・降車駅ごとに「到着予定 − 通知タイミング（初期値 2 分）」で `notifications` の行を作り、pg-boss のジョブ（`startAfter` = 予約時刻）を作って、ジョブ ID を行に記録する
+2. 相方エージェントが遅れ（分）を送ると、前回反映した遅れから 2 分以上変わった場合だけ、未送信の予約を後ろへずらす（早めない）。古いジョブを取り消し、新しい時刻でジョブを作り直す。乗り継げない遅れや、到着が 5 分以上遅れる場合は、遅延の通知をすぐ送る予約を追加する（`applyDelayCorrection`）
+3. ジョブが動いたら、行のジョブ ID と一致するか確かめる（後ろ倒し前の古いジョブなら何もしない）。続けて、送信直前に共通ルール（優先度・上限・静かな時間帯・今日はお休み）を `decideSend` で判定し、購読中の端末すべてへ Web Push を送る
+4. 送信結果（予約時刻・実送信時刻・遅れ・送らなかった理由）を `notifications` に残す。無効になった購読（404/410）は削除する
+5. 起動時に、ジョブが作られていない予約を拾い直す（登録直後に落ちた場合など）
+
+「今日はお休み」は予約を取り消さず、送信直前の判定で止める。解除すれば、まだ時刻が来ていない予約はそのまま送られる（画面設計 4章の「取り消し・予約し直し」と同じ結果になる）。
+
+テーブル（`server/migrations/001_init.sql`）：`settings`、`push_subscriptions`、`trips`、`notifications`、`day_off`、`agent_status`、`lunch_records`。位置の座標・軌跡を持つテーブルはない。
 
 ### 3-2. 日付の区切り
 
 上限の数・お休みの期限は 4:00 区切り（詳細設計 4-1）。タイムゾーンは `Asia/Tokyo` 固定。
 
-### 3-3. API（案）
+### 3-3. API
 
-Webアプリ向け:
+Webアプリ向け（`Authorization: Bearer <WEB_API_TOKEN>`）:
 
-| メソッド | パス | 内容 |
-|---|---|---|
-| GET/PUT | `/api/settings` | 設定 |
-| POST | `/api/push/subscriptions` | Web Push の購読登録 |
-| GET | `/api/routes/search` | 経路検索（外部 API の中継） |
-| POST | `/api/trips` | 移動プランを登録（通知を予約） |
-| GET | `/api/trips/today` | 今日の移動 |
-| POST | `/api/trips/:id/stop` | 通知を止める |
-| POST | `/api/trips/:id/feedback` | ちょうどよかった／ずれていた（+理由） |
-| GET/PUT | `/api/day-off` | 今日はお休み（全部／お店提案だけ） |
-| GET | `/api/lunch/today` | 今日のお昼の状態と候補 |
-| POST | `/api/lunch/reaction` | 選んだ／見ただけ／いらない |
-| GET | `/api/history` | 履歴と 2 週間の集計 |
-| GET | `/api/templates/preview` | テンプレートの完成形（S8） |
-| POST | `/api/push/test` | テスト通知 |
+| メソッド | パス | 内容 | 状態 |
+|---|---|---|---|
+| GET | `/api/health` | 死活確認（認証なし） | 実装 |
+| GET | `/api/push/vapid-public-key` | 購読に使う VAPID 公開鍵（認証なし） | 実装 |
+| GET/PUT | `/api/settings` | 設定。PUT は部分更新 | 実装 |
+| POST/DELETE | `/api/push/subscriptions` | Web Push の購読の登録・削除 | 実装 |
+| POST | `/api/push/test` | テスト通知（上限に数えない） | 実装 |
+| POST | `/api/trips` | 移動プランを登録して通知を予約。重なる移動は 409（`replaceOverlapping` で置き換え） | 実装 |
+| GET | `/api/trips/today` | 今日の移動と通知 | 実装 |
+| GET | `/api/trips/:id` | 移動と通知 | 実装 |
+| POST | `/api/trips/:id/stop` | 通知を止める（未送信の予約を取り消す） | 実装 |
+| POST | `/api/trips/:id/feedback` | ちょうどよかった／ずれていた（+理由） | 実装 |
+| GET/PUT | `/api/day-off` | 今日はお休み（全部／お店提案だけ／解除） | 実装 |
+| GET | `/api/today` | 今日の通知数と上限、お休み | 実装 |
+| GET | `/api/history?days=14` | 履歴と集計 | 実装（移動のみ） |
+| GET | `/api/agent-status` | 相方エージェントの連携状態 | 実装 |
+| GET | `/api/routes/search` | 経路検索（外部 API の中継） | 501（未接続） |
+| GET | `/api/lunch/today`、POST `/api/lunch/reaction` | お昼の状態・反応 | 未実装 |
 
-相方エージェント向け:
+相方エージェント向け（`Authorization: Bearer <AGENT_API_TOKEN>`）:
 
-| メソッド | パス | 内容 |
-|---|---|---|
-| POST | `/api/agent/heartbeat` | 連携状態（位置・カレンダーの許可） |
-| POST | `/api/agent/trips/:id/correction` | 推定区間と遅れ（分）。座標は送らない |
-| POST | `/api/agent/lunch/context` | 自宅から離れているか、滞在中か、空き時間、次の予定 |
-| POST | `/api/agent/lunch/candidates` | お店検索の結果（最大 30 件） |
-| POST | `/api/agent/service-status` | 運行情報（取得失敗も「取れない」として送る） |
+| メソッド | パス | 内容 | 状態 |
+|---|---|---|---|
+| POST | `/api/agent/heartbeat` | 連携状態（位置・カレンダーの許可）。15 分来なければ未連携 | 実装 |
+| GET | `/api/agent/trips/active` | 見張るべき移動（出発監視・乗車中） | 実装 |
+| POST | `/api/agent/trips/:id/correction` | 遅れ（分）の報告。予約は後ろ倒しのみ。座標は受け取らない | 実装 |
+| PUT | `/api/agent/day-off` | 話しかけからの「今日はお休み」 | 実装 |
+| POST | `/api/agent/lunch/context`、`/api/agent/lunch/candidates` | お昼の状況・お店の候補 | 未実装 |
+| POST | `/api/agent/service-status` | 運行情報（取得失敗も「取れない」として送る） | 未実装 |
 
 位置の座標・軌跡はサーバーに送らず、保存もしない（企画書の方針）。エージェントは「推定区間」「遅れ」「自宅から離れているか」だけを送る。
 
@@ -133,7 +148,7 @@ Web アプリからは直接呼ばず、サーバー（または相方エージ�
 |---|---|---|---|
 | 経路検索（途中駅の時刻・番線・出口） | `RouteSearchProvider` | NAVITIME Route API、駅すぱあと Web サービス | モック |
 | 店舗検索（営業時間・価格帯） | `ShopSearchProvider` | ホットペッパーグルメ API、Google Places API | モック |
-| Web Push 送信 | `PushSender` | `web-push`（VAPID 鍵） | モック（端末のローカル通知で代用） |
+| Web Push 送信 | `PushSender`（Web）／`PushGateway`（サーバー） | `web-push`（VAPID 鍵） | 実装済み（サーバー接続時） |
 | 運行情報 | （エージェント側） | 公共交通オープンデータ等 | 未着手 |
 | 祝日 | （サーバー側） | 内閣府の祝日 CSV | 未着手 |
 
@@ -141,8 +156,8 @@ Web アプリからは直接呼ばず、サーバー（または相方エージ�
 
 ## 5. 段階的な進め方
 
-1. **今回**：Web アプリの雛形（9 画面、モックで一通り動く）、テンプレート・ルールの純粋関数とテスト
-2. サーバーの最小実装：設定・移動プラン・Push 購読・スケジューラ・テスト通知
+1. **済**：Web アプリの雛形（9 画面、モックで一通り動く）、テンプレート・ルールの純粋関数とテスト
+2. **済**：サーバーの最小実装（設定・移動プラン・お休み・履歴・Push 購読・スケジューラ・テスト通知・エージェントの遅れ補正）
 3. 経路検索 API の接続、実機（ホーム画面追加した iPhone）で Web Push の受信確認
 4. 相方エージェント API と補正
 5. お店検索 API とお昼提案の判定ジョブ（平日 11:30）

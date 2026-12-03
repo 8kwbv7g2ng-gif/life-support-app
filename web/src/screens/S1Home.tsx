@@ -4,10 +4,11 @@ import { useApp } from '../state/AppState';
 import { Badge, Banner, Card, PageHeader } from '../components/ui';
 import { notificationPermission } from '../components/platform';
 import { useAgentStatus } from '../components/useAgentStatus';
-import { formatDateJa } from '../domain/time';
-import type { DayOffScope, TripPlan } from '../domain/types';
+import { formatDateJa } from '@life-support/shared';
+import type { DayOffScope, TripPlan } from '@life-support/shared';
 import { useLunchStatus } from './lunchStatus';
 import { FeedbackButtons } from './FeedbackButtons';
+import { isPending } from './notificationStatus';
 
 export const TRIP_STATE_LABEL: Record<TripPlan['state'], { text: string; tone: 'info' | 'ok' | 'neutral' | 'warn' }> = {
   scheduled: { text: '予約済み', tone: 'info' },
@@ -34,6 +35,7 @@ export function S1Home() {
           通知が届かない状態です。<Link to="/settings">直し方</Link>
         </Banner>
       )}
+      {app.syncError && <Banner tone="danger">{app.syncError}</Banner>}
       {agent && !agent.connected && <Banner>位置での補正が止まっています。時刻表で通知します。</Banner>}
 
       <PageHeader title="今日" sub={formatDateJa()} />
@@ -43,7 +45,7 @@ export function S1Home() {
       <Card title="移動" updatedAt={now}>
         {active.length === 0 && <p className="muted">今日の移動は登録されていません。</p>}
         {active.map((t) => {
-          const next = state.schedule.find((n) => n.tripId === t.tripId && !n.sentAt && (n.kind === 'transfer_before' || n.kind === 'alight_before'));
+          const next = state.schedule.find((n) => n.tripId === t.tripId && isPending(n) && (n.kind === 'transfer_before' || n.kind === 'alight_before'));
           const st = TRIP_STATE_LABEL[t.state];
           return (
             <button key={t.tripId} className="trip-row" onClick={() => navigate(`/trip/${t.tripId}`)}>

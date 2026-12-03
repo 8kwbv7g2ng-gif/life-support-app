@@ -1,0 +1,107 @@
+// リクエストの検証（zod）
+import { z } from 'zod';
+
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'HH:MM で指定してください');
+
+const leg = z.object({
+  line: z.string().min(1),
+  direction: z.string(),
+  from: z.string().min(1),
+  to: z.string().min(1),
+  dep: hhmm,
+  arr: hhmm,
+  platform: z.string().optional(),
+  // 途中駅の到着時刻は補正に必須（詳細設計 5章 #1）。データがない区間は空配列
+  stops: z.array(z.object({ station: z.string().min(1), arr: hhmm })),
+});
+
+export const routeOptionSchema = z
+  .object({
+    id: z.string().optional().default(''),
+    legs: z.array(leg).min(1),
+    transfers: z.array(z.object({ station: z.string().min(1), arr: hhmm, dep: hhmm, walkMin: z.number().int().min(0).optional() })),
+    destination: z.object({ station: z.string().min(1), exitHint: z.string().optional() }),
+    dep: hhmm,
+    arr: hhmm,
+    durationMin: z.number().int().min(0).optional().default(0),
+    transferCount: z.number().int().min(0).optional().default(0),
+    fareYen: z.number().int().optional(),
+  })
+  .refine((r) => r.transfers.length === r.legs.length - 1, { message: '乗換の数は区間の数 − 1 にしてください' });
+
+export const registerTripSchema = z.object({
+  route: routeOptionSchema,
+  alightingNotify: z.boolean().optional(),
+  notifyBeforeMin: z.number().int().min(1).max(5).optional(),
+  replaceOverlapping: z.boolean().optional(),
+});
+
+export const feedbackSchema = z.object({
+  value: z.enum(['good', 'off']),
+  reason: z.enum(['too_early', 'too_late', 'not_delivered']).optional(),
+});
+
+export const dayOffSchema = z.object({ scope: z.enum(['all', 'lunch_only']).nullable() });
+
+export const subscriptionSchema = z.object({
+  endpoint: z.string().url(),
+  keys: z.object({ p256dh: z.string().min(1), auth: z.string().min(1) }),
+});
+
+export const testPushSchema = z.object({
+  title: z.string().min(1).max(200),
+  body: z.string().max(1000).default(''),
+  url: z.string().startsWith('/').default('/settings/templates'),
+  kind: z.enum(['transfer_before', 'alight_before', 'delay_missed', 'delay_late', 'lunch', 'lunch_continue', 'test']).default('test'),
+  actions: z.array(z.string()).default([]),
+});
+
+export const correctionSchema = z.object({
+  /** 時刻表上の予定位置との差（分）。早着はマイナスもありうるが、予約は早めない */
+  delayMin: z.number().int().min(-30).max(240),
+  /** 位置で補正したか（false = 運行情報だけから推定） */
+  byLocation: z.boolean().default(true),
+  /** 推定区間（表示用。座標は受け取らない） */
+  section: z.string().max(100).optional(),
+});
+
+export const heartbeatSchema = z.object({
+  location: z.enum(['always', 'while_using', 'denied', 'unknown']),
+  calendar: z.enum(['granted', 'denied', 'unknown']),
+});
+
+const weekday = z.enum(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
+
+export const settingsPatchSchema = z
+  .object({
+    homeArea: z.string(), // 必須かどうかは画面（S0）で確かめる。入力途中の空文字も保存できるようにする
+    workArea: z.string(),
+    quietHours: z.object({ start: hhmm, end: hhmm }).partial(),
+    dailyCapPriority23: z.number().int().min(0).max(50),
+    notifyBeforeMin: z.number().int().min(1).max(5),
+    alightingNotify: z.boolean(),
+    walkSpeed: z.enum(['slow', 'normal', 'fast']),
+    delayCriterion: z.enum(['missed_or_5min', 'missed_only']),
+    includeInfo: z.object({ platform: z.boolean(), transferWalk: z.boolean(), exit: z.boolean() }).partial(),
+    tripOverrideQuietAndCap: z.boolean(),
+    lunch: z
+      .object({
+        windowStart: hhmm,
+        windowEnd: hhmm,
+        budgetMaxYen: z.number().int().min(0),
+        weekdays: z.array(weekday),
+        favoriteGenres: z.array(z.string()).max(5),
+        excludeKeywords: z.array(z.string()),
+        walkMaxMin: z.number().int().min(1).max(30),
+        walkMaxMinRain: z.number().int().min(1).max(30),
+        noRepeatDays: z.number().int().min(0).max(60),
+        mealMin: z.number().int().min(5).max(120),
+        frequency: z.enum(['daily', 'twice_weekly', 'off']),
+        lunchEventWords: z.array(z.string()),
+      })
+      .partial(),
+    voiceMethod: z.string(),
+    retentionDays: z.number().int().min(1).max(3650),
+  })
+  .partial()
+  .strict();

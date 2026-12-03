@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useApp } from '../state/AppState';
 import { Banner, Card, MockNote, PageHeader } from '../components/ui';
 import { services } from '../services';
-import type { RouteQuery, RouteTimeMode, WalkSpeed } from '../domain/types';
+import type { RouteQuery, RouteTimeMode, WalkSpeed } from '@life-support/shared';
 
 const WALK_LABEL: Record<WalkSpeed, string> = { slow: 'ゆっくり', normal: '標準', fast: '速め' };
 

@@ -2,11 +2,11 @@
 // モックでは LunchScheduler（App に常駐）が同じ判定を画面側で行う。
 import { useEffect, useState } from 'react';
 import { useApp } from '../state/AppState';
-import { decideLunch, rankShops, walkLimit } from '../domain/rules';
-import { serviceDate, weekdayOf, addMin } from '../domain/time';
-import { lunchSuggest } from '../domain/templates';
-import type { LunchContext, Shop } from '../domain/types';
-import { services } from '../services';
+import { decideLunch, rankShops, walkLimit } from '@life-support/shared';
+import { serviceDate, weekdayOf, addMin } from '@life-support/shared';
+import { lunchSuggest } from '@life-support/shared';
+import type { LunchContext, Shop } from '@life-support/shared';
+import { services, serverMode } from '../services';
 
 export async function searchLunchShops(app: ReturnType<typeof useApp>, ctx: LunchContext, now: string): Promise<Shop[]> {
   const s = app.state;
@@ -60,7 +60,8 @@ export function LunchScheduler() {
       if (cancelled) return;
       // 条件を満たす店が1件もない日は通知しない
       app.setLunchToday({ date: serviceDate(), shops, reaction: 'none' });
-      if (shops.length > 0) {
+      // お昼の提案の判定と送信はサーバー側が未実装。サーバー接続時は候補を作るだけで通知は送らない
+      if (shops.length > 0 && !serverMode) {
         await app.send(
           lunchSuggest({ count: shops.length, freeFrom: ctx.freeFrom!, freeTo: ctx.freeTo!, raining: ctx.raining }),
           { countable: true },

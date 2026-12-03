@@ -1,6 +1,6 @@
 // 店舗検索のモック。店名は架空。
 import type { ShopSearchProvider } from '../interfaces';
-import type { Shop } from '../../domain/types';
+import type { Shop } from '@life-support/shared';
 
 const SHOPS: Shop[] = [
   { id: 's1', name: 'そば処 やまぶき', genre: 'そば・うどん', walkMin: 4, priceMaxYen: 1000, closesAt: '15:00', rating: 0.7 },

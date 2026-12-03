@@ -13,7 +13,8 @@ import {
 } from '../components/platform';
 import { useAgentStatus } from '../components/useAgentStatus';
 import { GENRE_CHOICES } from '../config/defaultSettings';
-import { services } from '../services';
+import { serverMode } from '../services';
+import { subscribeToPush } from '../services/apiPush';
 
 const STEPS = ['ホーム画面に追加', '通知の許可', '場所', 'お昼', '連携の確認'];
 
@@ -25,6 +26,7 @@ export function S0Onboarding() {
   // ホーム画面に追加済みなら、ステップ1は飛ばす
   const [step, setStep] = useState(standalone ? 1 : 0);
   const [perm, setPerm] = useState<PermissionState>(notificationPermission());
+  const [subError, setSubError] = useState<string | null>(null);
   const agent = useAgentStatus();
 
   const homeOk = settings.homeArea.trim().length > 0;
@@ -75,7 +77,11 @@ export function S0Onboarding() {
                 // ボタン操作をきっかけに許可を求める（iPhone の制約）
                 const p = await requestNotificationPermission();
                 setPerm(p);
-                if (p === 'granted') await services.push.register(null);
+                // サーバー接続時は、購読を作ってサーバーへ登録する（以後、通知はサーバーから届く）
+                if (p === 'granted' && serverMode) {
+                  const r = await subscribeToPush();
+                  setSubError(r.ok ? null : r.reason ?? '登録できませんでした');
+                }
               }}
             >
               通知を受け取る
@@ -84,6 +90,7 @@ export function S0Onboarding() {
           {perm === 'denied' && (
             <Banner>通知が拒否されています。iPhone の「設定」→「通知」→「生活サポート」から変更できます。このまま先へ進めます。</Banner>
           )}
+          {subError && <Banner tone="danger">通知の登録に失敗しました：{subError}</Banner>}
           {perm === 'unsupported' && <Banner>この環境では通知を使えません。ホーム画面に追加してから開き直してください。</Banner>}
         </Card>
       )}

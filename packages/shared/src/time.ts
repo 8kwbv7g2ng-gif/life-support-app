@@ -64,3 +64,16 @@ export function yen(n: number): string {
 export function formatDateJa(d: Date = new Date()): string {
   return `${d.getMonth() + 1}月${d.getDate()}日（${WEEKDAY_LABEL[weekdayOf(d)]}）`;
 }
+
+/** サービスのタイムゾーン（日本の電車移動が前提）。サーバーは TZ=Asia/Tokyo で動かす */
+export const SERVICE_TZ_OFFSET = '+09:00';
+
+/**
+ * 4:00 区切りの日付と HH:MM から、実際の日時を作る。
+ * 4:00 より前の時刻は翌日の暦日として扱う（終電後の移動を前日として扱うため）。
+ */
+export function zonedTimestamp(serviceDay: string, hhmm: string): Date {
+  const base = new Date(`${serviceDay}T${hhmm}:00${SERVICE_TZ_OFFSET}`);
+  if (toMin(hhmm) < DAY_BOUNDARY_HOUR * 60) base.setUTCDate(base.getUTCDate() + 1);
+  return base;
+}

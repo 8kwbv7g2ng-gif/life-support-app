@@ -3,14 +3,15 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useApp } from '../state/AppState';
 import { Badge, Banner, Card, MockNote, PageHeader } from '../components/ui';
-import { estimatedSection } from '../domain/rules';
-import { delayMissed, KIND_LABEL } from '../domain/templates';
-import { addMin, toMin } from '../domain/time';
-import type { RouteOption } from '../domain/types';
+import { estimatedSection } from '@life-support/shared';
+import { delayMissed, KIND_LABEL } from '@life-support/shared';
+import { addMin, toMin } from '@life-support/shared';
+import type { RouteOption, ScheduledNotification } from '@life-support/shared';
 import { services } from '../services';
 import { loadMockAgent, saveMockAgent } from '../services/mock/mockAgent';
 import { TRIP_STATE_LABEL } from './S1Home';
 import { FeedbackButtons } from './FeedbackButtons';
+import { isPending } from './notificationStatus';
 
 export function S4Trip() {
   const { tripId } = useParams();
@@ -34,7 +35,8 @@ export function S4Trip() {
       if (c) return;
       setCorrection(corr);
       setServiceOk(svc !== null);
-      if (corr && Math.abs(corr.delayMin - trip.delayMin) >= 2) app.setDelay(trip.tripId, corr.delayMin);
+      // モックでは補正を端末内で反映する。サーバー接続時はサーバーが反映済み
+      if (!app.serverMode && corr && Math.abs(corr.delayMin - trip.delayMin) >= 2) app.setDelay(trip.tripId, corr.delayMin);
     })();
     return () => { c = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -74,7 +76,7 @@ export function S4Trip() {
   }
 
   const notifs = app.state.schedule.filter((n) => n.tripId === trip.tripId);
-  const next = notifs.find((n) => !n.sentAt && (n.kind === 'transfer_before' || n.kind === 'alight_before'));
+  const next = notifs.find((n) => isPending(n) && (n.kind === 'transfer_before' || n.kind === 'alight_before'));
   const st = TRIP_STATE_LABEL[trip.state];
   const ended = trip.state === 'finished' || trip.state === 'stopped';
   const nextLeg = missed ? trip.legs[trip.transfers.indexOf(missed) + 1] : undefined;
@@ -113,7 +115,10 @@ export function S4Trip() {
             <>
               <p className="time-big">{alt.dep}発 → {alt.arr}着</p>
               <p>{alt.legs.map((l) => l.line).join(' → ')}</p>
-              <button className="btn primary block" onClick={() => app.replaceTripRoute(trip.tripId, alt)}>この経路に切り替える</button>
+              <button className="btn primary block" onClick={async () => {
+                const id = await app.replaceTripRoute(trip.tripId, alt);
+                if (id !== trip.tripId) navigate(`/trip/${id}`, { replace: true });
+              }}>この経路に切り替える</button>
             </>
           ) : (
             <p className="muted">代替経路を探しています…</p>
@@ -124,9 +129,9 @@ export function S4Trip() {
       <Card title="通知">
         <ul className="list">
           {notifs.map((n) => (
-            <li key={n.id} className="row space">
+            <li key={n.id} className="row space wrap">
               <span>{n.station}（{KIND_LABEL[n.kind]}）</span>
-              {n.sentAt ? <Badge tone="ok">送信済み {n.sentAt}</Badge> : <Badge tone="info">予定 {n.scheduledAt}</Badge>}
+              <NotificationBadge n={n} />
             </li>
           ))}
         </ul>
@@ -148,10 +153,31 @@ export function S4Trip() {
           ) : (
             <button className="btn danger block" onClick={() => setConfirmStop(true)}>通知を止める</button>
           )}
-          <MockDelayControls tripId={trip.tripId} />
+          {app.serverMode ? <ServerDelayHint tripId={trip.tripId} /> : <MockDelayControls tripId={trip.tripId} />}
         </>
       )}
     </div>
+  );
+}
+
+function NotificationBadge({ n }: { n: ScheduledNotification }) {
+  if (n.status === 'skipped') return <Badge tone="warn">送らなかった（{n.skipReason}）</Badge>;
+  if (n.status === 'cancelled') return <Badge>取り消し</Badge>;
+  if (n.status === 'failed') return <Badge tone="danger">届けられなかった（{n.skipReason}）</Badge>;
+  if (n.sentAt) return <Badge tone="ok">送信済み {n.sentAt}</Badge>;
+  return <Badge tone="info">予定 {n.scheduledAt}</Badge>;
+}
+
+/** サーバー接続時：遅れは相方エージェントがサーバーへ報告する。動作確認はコマンドで行う */
+function ServerDelayHint({ tripId }: { tripId: string }) {
+  return (
+    <Card title="動作確認">
+      <p className="mock-note">
+        相方エージェントの遅れ報告は、サーバーのコマンドで代わりに送れます：
+        <code className="block">npm run agent:correct -w server -- {tripId} 3</code>
+        30秒以内にこの画面へ反映されます。
+      </p>
+    </Card>
   );
 }
 

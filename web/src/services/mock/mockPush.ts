@@ -2,7 +2,7 @@
 // 本番はサーバーが web-push（VAPID）で送る。モックでは、通知が許可されていれば
 // Service Worker の showNotification で端末に直接表示し、許可がなければ画面内のお知らせに出す。
 import type { PushSender } from '../interfaces';
-import type { RenderedNotification } from '../../domain/types';
+import type { RenderedNotification } from '@life-support/shared';
 
 type Listener = (n: RenderedNotification) => void;
 const listeners = new Set<Listener>();
