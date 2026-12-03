@@ -1,0 +1,89 @@
+# 本番用（Oracle Cloud Always Free の Ampere A1 / Ubuntu を想定。手順は docs/deploy-oracle.md）
+#   cp .env.prod.example .env.prod   （値を埋める。deploy/init-env.sh でも作れる）
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+#   （短く書くなら ./deploy/prod.sh up -d --build）
+#
+# - db：PostgreSQL。ポートは外へ出さない（server からだけつなぐ）
+# - server：API と通知スケジューラ。ポートは外へ出さない（Caddy からだけつなぐ）
+# - caddy：Web アプリの配信と /api の中継。80/443 だけを公開し、HTTPS 証明書を自動で取る
+name: life-support
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: life
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env.prod に POSTGRES_PASSWORD を設定してください}
+      POSTGRES_DB: life_support
+      TZ: Asia/Tokyo
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U life -d life_support"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    logging: *logging
+
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: life-support-server:latest
+    init: true
+    environment:
+      TZ: Asia/Tokyo
+      PORT: "8787"
+      # パスワードは URL にそのまま入るので、英数字だけにする（openssl rand -hex で作る）
+      DATABASE_URL: postgres://life:${POSTGRES_PASSWORD}@db:5432/life_support
+      WEB_API_TOKEN: ${WEB_API_TOKEN:?.env.prod に WEB_API_TOKEN を設定してください}
+      AGENT_API_TOKEN: ${AGENT_API_TOKEN:?.env.prod に AGENT_API_TOKEN を設定してください}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:?.env.prod に VAPID_PUBLIC_KEY を設定してください}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:?.env.prod に VAPID_PRIVATE_KEY を設定してください}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:?.env.prod に VAPID_SUBJECT（mailto:〜）を設定してください}
+      SCHEDULER_POLL_SECONDS: ${SCHEDULER_POLL_SECONDS:-2}
+      LUNCH_TICK_SECONDS: ${LUNCH_TICK_SECONDS:-60}
+    expose:
+      - "8787"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+  caddy:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+      args:
+        # Web アプリはこのトークンで API を呼ぶ（ビルド時に JS へ埋め込まれる）
+        VITE_API_TOKEN: ${WEB_API_TOKEN:?.env.prod に WEB_API_TOKEN を設定してください}
+    image: life-support-web:latest
+    environment:
+      DOMAIN: ${DOMAIN:?.env.prod に DOMAIN（例 yourname.duckdns.org）を設定してください}
+      ACME_EMAIL: ${ACME_EMAIL:?.env.prod に ACME_EMAIL（証明書の期限切れ通知の宛先）を設定してください}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      # 取得した証明書。消すと取り直しになる（Let's Encrypt の回数制限に注意）
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      server:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:

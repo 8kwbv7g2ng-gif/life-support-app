@@ -5,3 +5,5 @@ dist
 .env.local
 web/.env.local
 server/.env
+.env.prod
+backups/

@@ -8,6 +8,7 @@
 - `docs/mvp-detailed-design.md` — MVP詳細設計（初期設定、通知条件と文面、共通ルール）
 - `docs/screen-design.md` — 画面設計（9画面、遷移、操作の流れ、細かい仕様）
 - `docs/architecture.md` — 技術構成（Webアプリ／サーバー／相方エージェントの分担、API）
+- `docs/deploy-oracle.md` — 本番のデプロイ手順（Oracle Cloud Always Free + DuckDNS + Caddy）
 - `docs/settings.json` — ユーザーの初期設定（自宅の目安: 春日部、お昼 11:30-12:30、予算 1,000円以内）
 
 ## 構成
@@ -124,6 +125,24 @@ npm run agent:correct -w server -- <tripId> 3
 ```
 
 遅れが前回から 2 分以上変わったときだけ、未送信の予約を後ろへずらす（早めることはしない）。乗り継げない遅れなら、遅延の通知がすぐ送られる。
+
+## 本番（Oracle Cloud の無料枠）
+
+`docker-compose.prod.yml` で PostgreSQL・サーバー・Caddy（Web アプリの配信と自動 HTTPS）を常に動かす。手順は `docs/deploy-oracle.md`。
+
+```bash
+./deploy/init-env.sh yourname.duckdns.org you@example.com
+```
+
+```bash
+./deploy/prod.sh up -d --build
+```
+
+```bash
+./deploy/smoke.sh yourname.duckdns.org
+```
+
+ローカルで本番構成を試すときは、`.env.prod` の `DOMAIN=localhost` にする（Caddy の自己署名証明書になるので、`smoke.sh` には `--insecure` を付ける）。
 
 ## テスト
 

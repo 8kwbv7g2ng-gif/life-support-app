@@ -3,8 +3,8 @@
  * - 通知タップで、通知の種類に応じた画面を開く（画面設計 4章「通知をタップしたときに開く画面」）
  * 位置取得や通知の予約はここでは行わない（iPhone の PWA ではできないため。docs/architecture.md 0章）
  */
-const SHELL_CACHE = 'shell-v1';
-const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
+const SHELL_CACHE = 'shell-v2';
+const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -34,7 +34,7 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification(title, {
       body: data.body || '',
       tag: data.tag,
-      icon: '/icon.svg',
+      icon: '/icon-192.png',
       data: { url: data.url || '/', kind: data.kind, actions: data.actions || [] },
       // 通知上のボタン（Android / PC。iPhone は表示しないので、同じ操作を開いた画面にも置いている）
       actions: (data.actions || []).slice(0, 2).map((a, i) => ({ action: 'a' + i, title: a })),

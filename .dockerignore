@@ -1,0 +1,10 @@
+# Docker のビルドに送らないもの。鍵・トークン（.env 類）は絶対にイメージへ入れない
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.git
+**/.env
+**/.env.*
+!**/.env.example
+!.env.prod.example
+backups
