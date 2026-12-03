@@ -11,8 +11,8 @@ import {
   lunchSuggest,
   testNotification,
   transferBefore,
-} from '../domain/templates';
-import type { AppSettings, RenderedNotification } from '../domain/types';
+} from '@life-support/shared';
+import type { AppSettings, RenderedNotification } from '@life-support/shared';
 
 /** 詳細設計 2-4・3-3 の例の値 */
 export function exampleNotifications(s: AppSettings): { timing: string; n: RenderedNotification }[] {

@@ -1,0 +1,41 @@
+# ローカル開発用。 docker compose up -d で PostgreSQL とサーバーが起動する。
+# Web アプリはホストで npm run dev:web（Vite のプロキシで /api をサーバーへ送る）
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: life
+      POSTGRES_PASSWORD: life
+      POSTGRES_DB: life_support
+      TZ: Asia/Tokyo
+    ports:
+      - "5433:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./server/test/init-test-db.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U life -d life_support"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    # トークンと VAPID 鍵は server/.env から読む（cp server/.env.example server/.env）
+    env_file:
+      - server/.env
+    environment:
+      TZ: Asia/Tokyo
+      # コンテナの中からは db サービスへつなぐ（server/.env の localhost:5433 を上書き）
+      DATABASE_URL: postgres://life:life@db:5432/life_support
+    ports:
+      - "8787:8787"
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db-data:

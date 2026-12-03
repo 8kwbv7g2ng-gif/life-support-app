@@ -11,8 +11,10 @@ import {
   requestNotificationPermission,
 } from '../components/platform';
 import { useAgentStatus } from '../components/useAgentStatus';
-import { WEEKDAY_LABEL } from '../domain/time';
-import type { DelayCriterion, LunchFrequency, WalkSpeed, Weekday } from '../domain/types';
+import { WEEKDAY_LABEL } from '@life-support/shared';
+import type { DelayCriterion, LunchFrequency, WalkSpeed, Weekday } from '@life-support/shared';
+import { serverMode } from '../services';
+import { subscribeToPush } from '../services/apiPush';
 import { loadMockAgent, resetMockAgent, saveMockAgent, type MockAgentConfig } from '../services/mock/mockAgent';
 
 const Req = () => <Badge tone="warn">必須</Badge>;
@@ -35,6 +37,7 @@ export function S7Settings() {
   const [agentKey, setAgentKey] = useState(0);
   const agent = useAgentStatus(agentKey);
   const [confirmDelete, setConfirmDelete] = useState(0);
+  const [subMsg, setSubMsg] = useState<string | null>(null);
 
   const list = (v: string) => v.split(/[、,\s]+/).filter(Boolean);
 
@@ -47,6 +50,12 @@ export function S7Settings() {
           <li>
             通知 <Badge tone={perm === 'granted' ? 'ok' : 'danger'}>{PERMISSION_LABEL[perm]}</Badge>
             {perm === 'default' && <button className="btn small" onClick={async () => setPerm(await requestNotificationPermission())}>許可する</button>}
+            {perm === 'granted' && serverMode && (
+              <button className="btn small" onClick={async () => { const r = await subscribeToPush(); setSubMsg(r.ok ? 'この端末をサーバーに登録しました' : `登録に失敗しました：${r.reason}`); }}>
+                この端末で受け取る
+              </button>
+            )}
+            {subMsg && <small>{subMsg}</small>}
             {perm === 'denied' && <small>iPhone の「設定」→「通知」→「生活サポート」から変更できます。</small>}
           </li>
           <li>

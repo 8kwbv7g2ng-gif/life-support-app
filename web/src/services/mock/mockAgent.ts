@@ -1,9 +1,9 @@
 // 相方エージェント（iPhone側）のモック。
 // 画面設定 S7 の「モックの切り替え」から、連携の有無・お昼の状況・遅延を変えられる。
 import type { AgentGateway } from '../interfaces';
-import type { AgentStatus, LunchContext } from '../../domain/types';
+import type { AgentStatus, LunchContext } from '@life-support/shared';
 import { settingsJson } from '../../config/defaultSettings';
-import { nowHHMM } from '../../domain/time';
+import { nowHHMM } from '@life-support/shared';
 
 const KEY = 'lsa-mock-agent-v1';
 

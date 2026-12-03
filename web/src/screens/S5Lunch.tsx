@@ -3,8 +3,8 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useApp } from '../state/AppState';
 import { Badge, Banner, Card, MockNote, PageHeader } from '../components/ui';
-import { nowHHMM, serviceDate, yen } from '../domain/time';
-import type { LunchContext, LunchFrequency, Shop } from '../domain/types';
+import { nowHHMM, serviceDate, yen } from '@life-support/shared';
+import type { LunchContext, LunchFrequency, Shop } from '@life-support/shared';
 import { services } from '../services';
 import { searchLunchShops, useLunchStatus } from './lunchStatus';
 

@@ -1,8 +1,8 @@
 // 経路検索のモック。実際の経路APIの代わりに、決まった経路を「いまの時刻」基準で返す。
 // 駅名・路線名は実在のものを使っているが、所要時間・番線・出口はダミー値。
 import type { RouteSearchProvider } from '../interfaces';
-import type { Leg, RouteOption, RouteQuery, Transfer } from '../../domain/types';
-import { addMin, nowHHMM, toMin } from '../../domain/time';
+import type { Leg, RouteOption, RouteQuery, Transfer } from '@life-support/shared';
+import { addMin, nowHHMM, toMin } from '@life-support/shared';
 
 interface LegTemplate {
   line: string;

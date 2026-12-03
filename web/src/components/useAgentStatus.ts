@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { AgentStatus } from '../domain/types';
+import type { AgentStatus } from '@life-support/shared';
 import { services } from '../services';
 
 export function useAgentStatus(refreshKey: unknown = 0): AgentStatus | null {

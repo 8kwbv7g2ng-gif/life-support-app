@@ -138,6 +138,8 @@ export interface RenderedNotification {
   actions: string[]; // 通知上のボタン（同じものを画面にも置く）
 }
 
+export type NotificationStatus = 'scheduled' | 'sent' | 'skipped' | 'cancelled' | 'failed';
+
 export interface ScheduledNotification {
   id: string;
   tripId?: string;
@@ -146,6 +148,9 @@ export interface ScheduledNotification {
   scheduledAt: string; // HH:MM
   sentAt?: string; // HH:MM
   rendered: RenderedNotification;
+  /** サーバーが持つ送信の状態（モックでは省略） */
+  status?: NotificationStatus;
+  skipReason?: string;
 }
 
 export type DayOffScope = 'all' | 'lunch_only';

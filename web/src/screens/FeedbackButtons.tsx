@@ -1,7 +1,7 @@
 // フィードバックボタン（画面設計 4章）。通知上のボタンが使えない場合に備え、画面にも必ず置く
 import { useState } from 'react';
 import { useApp } from '../state/AppState';
-import type { FeedbackReason, TripFeedback } from '../domain/types';
+import type { FeedbackReason, TripFeedback } from '@life-support/shared';
 import { Badge } from '../components/ui';
 
 const REASON_LABEL: Record<FeedbackReason, string> = {

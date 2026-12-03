@@ -1,0 +1,65 @@
+// サーバー API のクライアント（VITE_API_MODE=server のときだけ使う）
+// 開発中は Vite のプロキシで /api をサーバー（既定 http://localhost:8787）へ送る。
+import type {
+  AgentStatus,
+  AppSettings,
+  DayOff,
+  DayOffScope,
+  RouteOption,
+  ScheduledNotification,
+  TripFeedback,
+  TripPlan,
+  TripRecord,
+} from '@life-support/shared';
+import type { PushSubscriptionInfo } from './interfaces';
+
+export const serverMode = import.meta.env.VITE_API_MODE === 'server';
+const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '';
+const TOKEN = (import.meta.env.VITE_API_TOKEN as string | undefined) ?? '';
+
+export interface TripView {
+  trip: TripPlan & { lastCorrectionAt?: string; correctedByLocation?: boolean };
+  notifications: ScheduledNotification[];
+}
+
+export class ApiError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string, readonly details?: unknown) {
+    super(message);
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${BASE}/api${path}`, {
+    method,
+    headers: { 'content-type': 'application/json', ...(TOKEN ? { authorization: `Bearer ${TOKEN}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  const json = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new ApiError(res.status, json?.error ?? 'error', json?.message ?? `HTTP ${res.status}`, json?.details);
+  return json as T;
+}
+
+export const api = {
+  getSettings: () => call<AppSettings>('GET', '/settings'),
+  putSettings: (s: Partial<AppSettings>) => call<AppSettings>('PUT', '/settings', s),
+  vapidPublicKey: () => call<{ publicKey: string }>('GET', '/push/vapid-public-key'),
+  subscribe: (s: PushSubscriptionInfo) => call<{ ok: true }>('POST', '/push/subscriptions', s),
+  testPush: (n: { title: string; body: string; url: string; kind: string }) =>
+    call<{ id: string; delivered: number }>('POST', '/push/test', n),
+  registerTrip: (route: RouteOption, opts: { alightingNotify: boolean; notifyBeforeMin: number; replaceOverlapping: boolean }) =>
+    call<TripView>('POST', '/trips', { route, ...opts }),
+  tripsToday: () => call<{ trips: TripView[] }>('GET', '/trips/today'),
+  trip: (id: string) => call<TripView>('GET', `/trips/${encodeURIComponent(id)}`),
+  stopTrip: (id: string) => call<TripView>('POST', `/trips/${encodeURIComponent(id)}/stop`),
+  feedback: (id: string, fb: TripFeedback) => call<TripView>('POST', `/trips/${encodeURIComponent(id)}/feedback`, fb),
+  dayOff: () => call<{ dayOff: DayOff | null }>('GET', '/day-off'),
+  setDayOff: (scope: DayOffScope | null) => call<{ dayOff: DayOff | null }>('PUT', '/day-off', { scope }),
+  today: () => call<{ serviceDate: string; sentCountPriority23: number; dailyCap: number; dayOff: DayOff | null }>('GET', '/today'),
+  history: (days = 14) =>
+    call<{ trips: (TripRecord & { notifications: (TripRecord['notifications'][number] & { status: string })[] })[] }>(
+      'GET',
+      `/history?days=${days}`,
+    ),
+  agentStatus: () => call<AgentStatus>('GET', '/agent-status'),
+};

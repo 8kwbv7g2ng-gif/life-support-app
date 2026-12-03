@@ -10,7 +10,7 @@ import type {
   TripPlan,
 } from './types';
 import { addMin, inRange, toMin } from './time';
-import { alightBefore, transferBefore } from './templates';
+import { alightBefore, delayLate, delayMissed, transferBefore } from './templates';
 
 // ---------- 4-1 優先順位と上限 ----------
 
@@ -216,4 +216,112 @@ export function rankShops(input: RankInput): Shop[] {
     if (picked.length === 3) break;
   }
   return picked;
+}
+
+// ---------- 2-2・2-3 遅れの補正と遅延通知 ----------
+
+/** 遅れの補正を反映する最小の変化量（分）。詳細設計 2-2「遅れが2分以上変わったら」 */
+export const DELAY_CHANGE_THRESHOLD_MIN = 2;
+
+/** 乗り継げなくなる乗換（到着予定＋遅れ＋歩き時間 > 乗り継ぐ列車の発車）の位置。なければ -1 */
+export function missedTransferIndex(trip: TripPlan): number {
+  return trip.transfers.findIndex((t) => toMin(t.arr) + trip.delayMin + (t.walkMin ?? 0) > toMin(t.dep));
+}
+
+/**
+ * 遅延の通知（詳細設計 2-3）。乗り継げない／到着が5分以上遅れる（さらに10分以上で2回目）。
+ * existingIds にある通知は作らない（同じ内容は1回だけ）。scheduledAt は now（すぐ送る）。
+ */
+export function delayNotifications(
+  trip: TripPlan,
+  settings: AppSettings,
+  existingIds: string[],
+  now: string,
+): ScheduledNotification[] {
+  const out: ScheduledNotification[] = [];
+  const exists = (id: string) => existingIds.includes(id);
+  const missedIdx = missedTransferIndex(trip);
+  if (missedIdx >= 0) {
+    const t = trip.transfers[missedIdx];
+    const id = `${trip.tripId}:delay_missed:${t.station}`;
+    if (!exists(id)) {
+      out.push({
+        id,
+        tripId: trip.tripId,
+        kind: 'delay_missed',
+        station: t.station,
+        scheduledAt: now,
+        rendered: delayMissed({
+          tripId: trip.tripId,
+          depTime: t.dep,
+          nextLine: trip.legs[missedIdx + 1].line,
+          delayedLine: trip.legs[missedIdx].line,
+          delayMin: trip.delayMin,
+          // 代替経路は経路検索APIの接続後に入れる（いまは S4 で再検索して表示）
+        }),
+      });
+    }
+    return out; // 乗り継げない通知を出したばかりのときは、到着遅れの通知は出さない
+  }
+  if (settings.delayCriterion === 'missed_or_5min' && trip.delayMin >= 5) {
+    const last = trip.legs[trip.legs.length - 1];
+    const id = `${trip.tripId}:delay_late:${trip.delayMin >= 15 ? 2 : 1}`;
+    if (!exists(id)) {
+      out.push({
+        id,
+        tripId: trip.tripId,
+        kind: 'delay_late',
+        station: last.to,
+        scheduledAt: now,
+        rendered: delayLate({
+          tripId: trip.tripId,
+          lateMin: trip.delayMin,
+          delayedLine: last.line,
+          station: last.to,
+          newArr: addMin(last.arr, trip.delayMin),
+        }),
+      });
+    }
+  }
+  return out;
+}
+
+export interface DelayCorrectionResult {
+  /** 遅れの変化が閾値未満なら false（何も変えない） */
+  applied: boolean;
+  delayMin: number;
+  /** 後ろ倒しする通知（早めることはしない） */
+  postponed: { id: string; from: string; to: string; rendered: ScheduledNotification['rendered'] }[];
+  /** 新しく予約する遅延通知 */
+  added: ScheduledNotification[];
+}
+
+/**
+ * 相方エージェントから届いた遅れ（分）を反映する（詳細設計 2-2 補正のしかた）。
+ * - 前回反映した遅れから 2 分以上変わったときだけ反映する
+ * - 未送信の乗換前・降車前の予約は、新しい予定時刻が今より遅いときだけ後ろへずらす。早めない
+ * - 遅延通知（乗り継げない／到着が遅れる）を必要なら追加する
+ */
+export function applyDelayCorrection(
+  trip: TripPlan,
+  schedule: ScheduledNotification[],
+  newDelayMin: number,
+  settings: AppSettings,
+  now: string,
+): DelayCorrectionResult {
+  if (Math.abs(newDelayMin - trip.delayMin) < DELAY_CHANGE_THRESHOLD_MIN) {
+    return { applied: false, delayMin: trip.delayMin, postponed: [], added: [] };
+  }
+  const updated: TripPlan = { ...trip, delayMin: newDelayMin };
+  const rebuilt = buildTripSchedule(updated, settings);
+  const postponed: DelayCorrectionResult['postponed'] = [];
+  for (const n of schedule) {
+    if (n.sentAt || (n.kind !== 'transfer_before' && n.kind !== 'alight_before')) continue;
+    const r = rebuilt.find((x) => x.id === n.id);
+    if (r && toMin(r.scheduledAt) > toMin(n.scheduledAt)) {
+      postponed.push({ id: n.id, from: n.scheduledAt, to: r.scheduledAt, rendered: r.rendered });
+    }
+  }
+  const added = delayNotifications(updated, settings, schedule.map((n) => n.id), now);
+  return { applied: true, delayMin: newDelayMin, postponed, added };
 }

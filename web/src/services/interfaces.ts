@@ -9,7 +9,7 @@ import type {
   RouteOption,
   RouteQuery,
   Shop,
-} from '../domain/types';
+} from '@life-support/shared';
 
 /** 経路検索（NAVITIME / 駅すぱあと等）。途中駅の到着時刻は必須（詳細設計 5章 #1） */
 export interface RouteSearchProvider {

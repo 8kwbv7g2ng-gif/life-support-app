@@ -2,8 +2,8 @@
 import { useState } from 'react';
 import { useApp } from '../state/AppState';
 import { Badge, Card, PageHeader } from '../components/ui';
-import { KIND_LABEL } from '../domain/templates';
-import type { LunchReaction, TripRecord } from '../domain/types';
+import { KIND_LABEL } from '@life-support/shared';
+import type { LunchReaction, TripRecord } from '@life-support/shared';
 import { FeedbackButtons, feedbackText } from './FeedbackButtons';
 
 const REACTION_LABEL: Record<LunchReaction, string> = {
