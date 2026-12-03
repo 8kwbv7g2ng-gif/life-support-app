@@ -5,7 +5,12 @@ import type {
   AppSettings,
   DayOff,
   DayOffScope,
+  LunchContinueAnswer,
+  LunchFrequency,
+  LunchReaction,
+  LunchRecord,
   RouteOption,
+  Shop,
   ScheduledNotification,
   TripFeedback,
   TripPlan,
@@ -21,6 +26,28 @@ export interface TripView {
   trip: TripPlan & { lastCorrectionAt?: string; correctedByLocation?: boolean };
   notifications: ScheduledNotification[];
 }
+
+/** お昼の今日の状態（GET /api/lunch/today） */
+export interface LunchToday {
+  serviceDate: string;
+  now: string;
+  frequency: LunchFrequency;
+  record: (LunchRecord & { source: 'auto' | 'manual'; freeFrom?: string; freeTo?: string; notificationSkipReason?: string }) | null;
+  /** S1 に出す1行 */
+  status: string;
+  plannedChecks: { slot: number; at: string; check: { result: 'suggested' | 'no_shops' | 'not_met' | 'missed'; reason?: string } | null }[];
+  nextCheckAt: string | null;
+  context: {
+    receivedAt: string;
+    stale: boolean;
+    raining: boolean;
+    freeFrom: string | null;
+    freeTo: string | null;
+    nextEvent: { time: string; title: string; place?: string } | null;
+  } | null;
+}
+
+export type BlockedShop = { id: string; name: string; genre?: string };
 
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly details?: unknown) {
@@ -57,9 +84,19 @@ export const api = {
   setDayOff: (scope: DayOffScope | null) => call<{ dayOff: DayOff | null }>('PUT', '/day-off', { scope }),
   today: () => call<{ serviceDate: string; sentCountPriority23: number; dailyCap: number; dayOff: DayOff | null }>('GET', '/today'),
   history: (days = 14) =>
-    call<{ trips: (TripRecord & { notifications: (TripRecord['notifications'][number] & { status: string })[] })[] }>(
-      'GET',
-      `/history?days=${days}`,
-    ),
+    call<{
+      trips: (TripRecord & { notifications: (TripRecord['notifications'][number] & { status: string })[] })[];
+      lunches: LunchRecord[];
+    }>('GET', `/history?days=${days}`),
+  lunchToday: () => call<LunchToday>('GET', '/lunch/today'),
+  lunchReaction: (reaction: Exclude<LunchReaction, 'none'>, shopId?: string) =>
+    call<LunchToday>('POST', '/lunch/reaction', { reaction, ...(shopId ? { shopId } : {}) }),
+  lunchContinue: (answer: LunchContinueAnswer) =>
+    call<{ frequency: LunchFrequency; today: LunchToday }>('POST', '/lunch/continue', { answer }),
+  lunchSearch: () => call<LunchToday>('POST', '/lunch/search'),
+  blockedShops: () => call<{ shops: BlockedShop[] }>('GET', '/lunch/blocked-shops'),
+  blockShop: (shop: Shop) =>
+    call<{ shops: BlockedShop[] }>('POST', '/lunch/blocked-shops', { id: shop.id, name: shop.name, genre: shop.genre }),
+  unblockShop: (id: string) => call<{ shops: BlockedShop[] }>('DELETE', `/lunch/blocked-shops/${encodeURIComponent(id)}`),
   agentStatus: () => call<AgentStatus>('GET', '/agent-status'),
 };

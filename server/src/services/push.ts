@@ -12,6 +12,8 @@ export interface PushPayload {
   url: string;
   kind: RenderedNotification['kind'];
   tag?: string;
+  /** 通知上のボタン（対応する端末だけ表示。iPhone は表示しないので、同じ操作を画面にも置く） */
+  actions?: string[];
 }
 
 export type PushResult = { ok: true } | { ok: false; gone: boolean; error: string };
@@ -22,7 +24,7 @@ export interface PushGateway {
 }
 
 export function toPayload(n: RenderedNotification, tag?: string): PushPayload {
-  return { title: n.title, body: n.body, url: n.url, kind: n.kind, tag };
+  return { title: n.title, body: n.body, url: n.url, kind: n.kind, tag, ...(n.actions.length ? { actions: n.actions } : {}) };
 }
 
 export class WebPushGateway implements PushGateway {

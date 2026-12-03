@@ -10,11 +10,13 @@ import * as repo from './repo';
 import * as s from './schemas';
 import type { NotificationService } from './services/notifications';
 import type { TripService } from './services/trips';
+import type { LunchService } from './services/lunch';
 import type { RouteSearchProvider } from './services/external';
 
 export interface AppDeps {
   pool: pg.Pool;
   trips: TripService;
+  lunch: LunchService;
   notifications: NotificationService;
   routes: RouteSearchProvider;
   webToken: string;
@@ -125,9 +127,22 @@ export function createApp(d: AppDeps) {
   web.get('/today', async (c) => c.json(await d.trips.summary()));
   web.get('/history', async (c) => {
     const days = z.coerce.number().int().min(1).max(365).default(14).parse(c.req.query('days'));
-    return c.json(await d.trips.history(days));
+    const [trips, lunch] = await Promise.all([d.trips.history(days), d.lunch.history(days)]);
+    return c.json({ ...trips, ...lunch });
   });
   web.get('/agent-status', async (c) => c.json(await d.trips.agentStatus()));
+
+  // お昼の提案（詳細設計 3章）
+  web.get('/lunch/today', async (c) => c.json(await d.lunch.today()));
+  web.post('/lunch/reaction', async (c) => {
+    const r = await body(c, s.lunchReactionSchema);
+    return c.json(await d.lunch.react(r.reaction, 'shopId' in r ? r.shopId : undefined));
+  });
+  web.post('/lunch/continue', async (c) => c.json(await d.lunch.answerContinue((await body(c, s.lunchContinueSchema)).answer)));
+  web.post('/lunch/search', async (c) => c.json(await d.lunch.manualSearch()));
+  web.get('/lunch/blocked-shops', async (c) => c.json({ shops: await d.lunch.blocked() }));
+  web.post('/lunch/blocked-shops', async (c) => c.json({ shops: await d.lunch.block(await body(c, s.blockShopSchema)) }, 201));
+  web.delete('/lunch/blocked-shops/:id', async (c) => c.json({ shops: await d.lunch.unblock(c.req.param('id')) }));
 
   // ---------- 相方エージェント向け ----------
   const agent = new Hono();
@@ -143,6 +158,10 @@ export function createApp(d: AppDeps) {
     const { scope } = await body(c, s.dayOffSchema);
     return c.json({ dayOff: await d.trips.setDayOff(scope, 'agent') });
   });
+
+  // お昼の状況（カレンダーの予定・滞在状態・自宅からの距離区分）。座標は受け取らない
+  agent.post('/lunch/context', async (c) => c.json(await d.lunch.report(await body(c, s.lunchReportSchema))));
+  agent.get('/lunch/today', async (c) => c.json(await d.lunch.today()));
 
   app.route('/api/agent', agent);
   app.route('/api', web);

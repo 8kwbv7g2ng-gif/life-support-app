@@ -105,3 +105,44 @@ export const settingsPatchSchema = z
   })
   .partial()
   .strict();
+
+// ---------- お昼の提案 ----------
+
+const calendarBlock = z
+  .object({
+    start: hhmm.optional(),
+    end: hhmm.optional(),
+    title: z.string().max(200).optional(),
+    place: z.string().max(200).optional(),
+    allDay: z.boolean().optional(),
+  })
+  .strict()
+  .refine((e) => e.allDay || (e.start && e.end), { message: '終日でない予定には start と end が必要です' });
+
+/**
+ * 相方エージェントからのお昼の状況。座標は受け取らない（strict なので lat/lng などを送ると 400）。
+ * - calendar：カレンダーの読み取り許可。events は今日の予定（空き状況の計算に使う）
+ * - stay：滞在状態。settled = 直近30分の移動が300m以内
+ * - homeDistance：自宅からの距離区分。near = 500m 未満、away = 500m 以上
+ */
+export const lunchReportSchema = z
+  .object({
+    calendar: z.enum(['granted', 'denied', 'unknown']),
+    events: z.array(calendarBlock).max(50).default([]),
+    stay: z.enum(['settled', 'moving', 'unknown']),
+    homeDistance: z.enum(['near', 'away', 'unknown']),
+    nearWork: z.boolean().optional(),
+    raining: z.boolean().optional(),
+    areaHint: z.string().max(100).optional(),
+  })
+  .strict();
+
+export const lunchReactionSchema = z.discriminatedUnion('reaction', [
+  z.object({ reaction: z.literal('chosen'), shopId: z.string().min(1) }),
+  z.object({ reaction: z.literal('viewed') }),
+  z.object({ reaction: z.literal('declined') }),
+]);
+
+export const lunchContinueSchema = z.object({ answer: z.enum(['continue', 'twice_weekly', 'off']) });
+
+export const blockShopSchema = z.object({ id: z.string().min(1), name: z.string().min(1), genre: z.string().optional() });

@@ -35,14 +35,20 @@ self.addEventListener('push', (event) => {
       body: data.body || '',
       tag: data.tag,
       icon: '/icon.svg',
-      data: { url: data.url || '/', kind: data.kind },
+      data: { url: data.url || '/', kind: data.kind, actions: data.actions || [] },
+      // 通知上のボタン（Android / PC。iPhone は表示しないので、同じ操作を開いた画面にも置いている）
+      actions: (data.actions || []).slice(0, 2).map((a, i) => ({ action: 'a' + i, title: a })),
     }),
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = (event.notification.data && event.notification.data.url) || '/';
+  const d = event.notification.data || {};
+  let url = d.url || '/';
+  // ボタンを押したときは、押したボタンの名前を画面へ渡す（例: /lunch?action=今日はいらない）
+  const i = event.action ? Number(event.action.slice(1)) : -1;
+  if (i >= 0 && d.actions && d.actions[i]) url += (url.includes('?') ? '&' : '?') + 'action=' + encodeURIComponent(d.actions[i]);
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
       for (const w of wins) {

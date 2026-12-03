@@ -101,6 +101,16 @@ npm run dev:web
 - iPhone は、ホーム画面に追加したアプリでだけ Web Push を受け取れる。ホーム画面に追加するには HTTPS で公開する必要がある（localhost 以外）
 - PC の Chrome / Edge / Firefox なら http://localhost でも試せる
 
+### お昼の提案
+
+サーバーが、お昼の時間帯の開始・30分後・60分後（45分の空きが取れる回だけ。`settings.json` の 11:30〜12:30 なら 11:30 の1回）に判定し、条件を満たせば近くの店を最大3件、Web Push で知らせる。判定には相方エージェントの報告が必要。手で送るなら：
+
+```bash
+curl -X POST http://localhost:8787/api/agent/lunch/context -H "authorization: Bearer $AGENT_API_TOKEN" -H 'content-type: application/json' -d '{"calendar":"granted","events":[{"start":"13:00","end":"14:00","title":"打合せ"}],"stay":"settled","homeDistance":"away"}'
+```
+
+座標は受け取らない（自宅からの距離は `near`／`away` の区分だけ）。店舗検索 API は未接続のため、店は架空のモック。
+
 ### 相方エージェントの遅れ報告を手で送る
 
 実際のエージェントの代わりに、遅れの補正を送れる。
@@ -128,7 +138,7 @@ npm test
 ```
 
 - `packages/shared`：通知テンプレート、送信の判定、遅れの補正（後ろ倒しのみ）、お昼の判定
-- `server`：API と DB の結合テスト、本物の pg-boss で予約から送信まで、本物の web-push の暗号化と VAPID 署名を偽の push サービスで復号して確認
+- `server`：API と DB の結合テスト（お昼の判定・反応・続けるかの確認を含む）、本物の pg-boss で予約から送信まで、本物の web-push の暗号化と VAPID 署名を偽の push サービスで復号して確認
 
 別の DB を使う場合は `TEST_DATABASE_URL` を指定する。
 
@@ -138,6 +148,7 @@ npm test
 - スキーマ：`server/migrations/001_init.sql`
 - 通知の予約と送信：`server/src/services/notifications.ts`
 - 移動・補正・お休み・履歴：`server/src/services/trips.ts`
+- お昼の判定・反応・続けるかの確認：`server/src/services/lunch.ts`（共有の判定は `packages/shared/src/lunch.ts`）
 - 共有の判定ロジック：`packages/shared/src/rules.ts`
 - Web のサーバー接続：`web/src/services/api.ts`、`web/src/services/apiPush.ts`
 - Service Worker（Web Push の受信・通知タップ時の画面遷移）：`web/public/sw.js`

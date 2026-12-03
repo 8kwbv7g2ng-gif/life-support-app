@@ -8,7 +8,8 @@ import { createApp } from './app';
 import { loadConfig } from './config';
 import { createPool } from './db';
 import { migrate } from './migrate';
-import { notConfiguredRoutes } from './services/external';
+import { MockShopSearch, notConfiguredRoutes } from './services/external';
+import { LunchService } from './services/lunch';
 import { NotificationService } from './services/notifications';
 import { DisabledPushGateway, WebPushGateway } from './services/push';
 import { PgBossQueue } from './services/queue';
@@ -28,16 +29,23 @@ async function main() {
   const clock = () => new Date();
   const notifications = new NotificationService({ pool, queue, push, clock, defaultSettings });
   const trips = new TripService({ pool, notifications, clock, defaultSettings });
+  // 店舗検索 API は未接続のため、モックの店を使う（ShopSearchProvider を差し替えれば本物になる）
+  const lunch = new LunchService({ pool, notifications, shops: new MockShopSearch(), clock, defaultSettings });
 
   await queue.work(config.schedulerPollSeconds, async ({ notificationId }, jobId) => {
     await notifications.deliver(notificationId, jobId);
   });
+  // お昼の判定ジョブ。1分ごとに見て、判定の時刻（時間帯の開始・30分後・60分後）が来た回だけ判定する
+  const lunchTick = () => lunch.tick().catch((e) => console.error('[lunch]', e));
+  const lunchTimer = setInterval(lunchTick, config.lunchTickSeconds * 1000);
+  void lunchTick();
   const recovered = await notifications.reconcile();
   if (recovered) console.log(`[notify] ジョブのない予約を ${recovered} 件拾い直しました`);
 
   const app = createApp({
     pool,
     trips,
+    lunch,
     notifications,
     routes: notConfiguredRoutes,
     webToken: config.webToken,
@@ -50,6 +58,7 @@ async function main() {
   });
 
   const shutdown = async () => {
+    clearInterval(lunchTimer);
     server.close();
     await queue.stop();
     await pool.end();

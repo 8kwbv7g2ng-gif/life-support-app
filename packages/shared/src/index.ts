@@ -3,4 +3,5 @@ export * from './types';
 export * from './time';
 export * from './templates';
 export * from './rules';
+export * from './lunch';
 export * from './settings';
