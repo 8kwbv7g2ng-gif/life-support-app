@@ -1,5 +1,6 @@
-// お昼の状態と判定。本番ではサーバーの判定ジョブ（平日 11:30〜）が行い、画面は結果を表示するだけ。
-// モックでは LunchScheduler（App に常駐）が同じ判定を画面側で行う。
+// お昼の状態と判定。
+// - サーバー接続時：サーバーの判定ジョブ（時間帯の開始・30分後・60分後）が判定・送信し、画面は結果を表示するだけ
+// - モック：LunchScheduler（App に常駐）が同じ判定（共有パッケージの decideLunch / rankShops）を画面側で行う
 import { useEffect, useState } from 'react';
 import { useApp } from '../state/AppState';
 import { decideLunch, rankShops, walkLimit } from '@life-support/shared';
@@ -40,7 +41,8 @@ export function LunchScheduler() {
   const app = useApp();
   const { now, state } = app;
   useEffect(() => {
-    if (state.lunchToday || !state.onboarded) return;
+    // サーバー接続時は、サーバーの判定ジョブが判定して Web Push で送る
+    if (serverMode || state.lunchToday || !state.onboarded) return;
     let cancelled = false;
     (async () => {
       const agent = await services.agent.status();
@@ -60,8 +62,7 @@ export function LunchScheduler() {
       if (cancelled) return;
       // 条件を満たす店が1件もない日は通知しない
       app.setLunchToday({ date: serviceDate(), shops, reaction: 'none' });
-      // お昼の提案の判定と送信はサーバー側が未実装。サーバー接続時は候補を作るだけで通知は送らない
-      if (shops.length > 0 && !serverMode) {
+      if (shops.length > 0) {
         await app.send(
           lunchSuggest({ count: shops.length, freeFrom: ctx.freeFrom!, freeTo: ctx.freeTo!, raining: ctx.raining }),
           { countable: true },
@@ -85,6 +86,7 @@ export function useLunchStatus(): { text: string } {
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      if (serverMode) return void (!cancelled && setText(state.lunchServer?.status ?? '確認中…'));
       const today = state.lunchToday;
       if (today) {
         if (today.shops.length === 0) return void (!cancelled && setText('条件に合う店がありませんでした'));
@@ -113,7 +115,7 @@ export function useLunchStatus(): { text: string } {
     return () => {
       cancelled = true;
     };
-  }, [state.lunchToday, state.settings, state.dayOff, now]);
+  }, [state.lunchToday, state.lunchServer, state.settings, state.dayOff, now]);
   return { text };
 }
 

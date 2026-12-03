@@ -1,5 +1,6 @@
 // 相方エージェントの情報（サーバー接続時）。
-// 連携状態と遅れの補正はサーバーから読む。お昼の状況はサーバー側が未実装のため、モックのまま。
+// 連携状態と遅れの補正はサーバーから読む。お昼はサーバーが判定するので、画面は GET /api/lunch/today を使う
+// （lunchContext はモックの値。サーバー接続時のお昼の画面では使わない）。
 import type { AgentGateway } from './interfaces';
 import { api } from './api';
 import { mockAgent } from './mock/mockAgent';

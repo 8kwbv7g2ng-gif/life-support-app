@@ -3,13 +3,14 @@
 //   予定時刻を過ぎた通知を送る。
 // - サーバー接続（VITE_API_MODE=server）：設定・移動・お休み・履歴はサーバーが正。ここは表示用の
 //   キャッシュで、起動時と30秒ごとにサーバーから読み直す。通知はサーバーが Web Push で送る。
-//   お昼の提案はサーバー側が未実装のため、どちらのモードでも端末内で動く（通知は送らない）。
+//   お昼の提案もサーバーが判定・送信し、画面は結果（GET /api/lunch/today）を表示して反応を送るだけ。
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DEFAULT_SETTINGS } from '../config/defaultSettings';
 import type {
   AppSettings,
   DayOff,
   DayOffScope,
+  LunchContinueAnswer,
   LunchReaction,
   LunchRecord,
   RenderedNotification,
@@ -33,7 +34,7 @@ import {
   tripStateAt,
 } from '@life-support/shared';
 import { services, serverMode } from '../services';
-import { api, type TripView } from '../services/api';
+import { api, type LunchToday, type TripView } from '../services/api';
 
 const KEY = 'lsa-state-v1';
 
@@ -45,6 +46,8 @@ export interface PersistedState {
   dayOff?: DayOff;
   lunchToday?: LunchRecord;
   lunchHistory: LunchRecord[];
+  /** サーバー接続時：お昼の今日の状態（判定の予定・状況・S1 の1行） */
+  lunchServer?: LunchToday;
   tripHistory: TripRecord[];
   blockedShops: { id: string; name: string }[];
   recentQueries: RouteQuery[];
@@ -181,7 +184,11 @@ interface AppApi {
   setDelay(tripId: string, delayMin: number): void;
   setDayOff(scope: DayOffScope | null): void;
   setLunchToday(rec: LunchRecord | undefined): void;
-  reactLunch(reaction: LunchReaction, shopId?: string): void;
+  reactLunch(reaction: Exclude<LunchReaction, 'none'>, shopId?: string): void;
+  /** 「お昼の提案、続けますか？」への答え（頻度の設定を変える） */
+  answerLunchContinue(answer: LunchContinueAnswer): void;
+  /** サーバー接続時：「今いる場所で探す」 */
+  searchLunchNow(): Promise<void>;
   blockShop(shop: Shop): void;
   unblockShop(id: string): void;
   clearRecords(): void;
@@ -218,11 +225,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const sync = useCallback(async () => {
     if (!serverMode) return;
     try {
-      const [settings, today, summary, history] = await Promise.all([
+      const [settings, today, summary, history, lunch, blocked] = await Promise.all([
         api.getSettings(),
         api.tripsToday(),
         api.today(),
         api.history(14),
+        api.lunchToday(),
+        api.blockedShops(),
       ]);
       setState((s) => ({
         ...s,
@@ -232,11 +241,19 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         trips: today.trips.map((v) => v.trip),
         schedule: today.trips.flatMap((v) => v.notifications),
         tripHistory: history.trips.filter((t) => t.date !== summary.serviceDate),
+        lunchServer: lunch,
+        lunchToday: lunch.record ?? undefined,
+        lunchHistory: history.lunches.filter((l) => l.date !== summary.serviceDate),
+        blockedShops: blocked.shops,
       }));
       setSyncError(undefined);
     } catch (e) {
       setSyncError(`サーバーとつながりません（${(e as Error).message}）。表示は最後に読んだ内容です`);
     }
+  }, []);
+
+  const mergeLunch = useCallback((lunch: LunchToday) => {
+    setState((s) => ({ ...s, lunchServer: lunch, lunchToday: lunch.record ?? undefined }));
   }, []);
 
   const mergeTrip = useCallback((v: TripView) => {
@@ -431,18 +448,45 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         }));
         remote(() => api.setDayOff(scope)).then((r) => r && update((s) => ({ ...s, dayOff: r.dayOff ?? undefined })));
       },
-      setLunchToday: (rec) => update((s) => ({ ...s, lunchToday: rec })),
-      reactLunch: (reaction, shopId) =>
-        update((s) => (s.lunchToday ? { ...s, lunchToday: { ...s.lunchToday, reaction, chosenShopId: shopId } } : s)),
-      blockShop: (shop) =>
+      // モック専用（サーバー接続時は、お昼の記録はサーバーが作る）
+      setLunchToday: (rec) => {
+        if (!serverMode) update((s) => ({ ...s, lunchToday: rec }));
+      },
+      reactLunch: (reaction, shopId) => {
+        if (serverMode) {
+          remote(() => api.lunchReaction(reaction, shopId)).then((r) => r && mergeLunch(r));
+          return;
+        }
+        update((s) => {
+          if (!s.lunchToday) return s;
+          // 「見ただけ」は「選んだ」「今日はいらない」を上書きしない（サーバーと同じ）
+          if (reaction === 'viewed' && s.lunchToday.reaction !== 'none') return s;
+          return { ...s, lunchToday: { ...s.lunchToday, reaction, chosenShopId: reaction === 'chosen' ? shopId : undefined } };
+        });
+      },
+      answerLunchContinue: (answer) => {
+        const frequency = answer === 'continue' ? 'daily' : answer;
+        update((s) => ({ ...s, settings: { ...s.settings, lunch: { ...s.settings.lunch, frequency } } }));
+        if (serverMode) remote(() => api.lunchContinue(answer)).then((r) => r && mergeLunch(r.today));
+      },
+      searchLunchNow: async () => {
+        const r = await remote(() => api.lunchSearch());
+        if (r) mergeLunch(r);
+      },
+      blockShop: (shop) => {
+        if (serverMode) remote(() => api.blockShop(shop)).then(() => sync());
         update((s) => ({
           ...s,
           blockedShops: [...s.blockedShops.filter((b) => b.id !== shop.id), { id: shop.id, name: shop.name }],
           lunchToday: s.lunchToday
             ? { ...s.lunchToday, shops: s.lunchToday.shops.filter((x) => x.id !== shop.id) }
             : undefined,
-        })),
-      unblockShop: (id) => update((s) => ({ ...s, blockedShops: s.blockedShops.filter((b) => b.id !== id) })),
+        }));
+      },
+      unblockShop: (id) => {
+        update((s) => ({ ...s, blockedShops: s.blockedShops.filter((b) => b.id !== id) }));
+        remote(() => api.unblockShop(id));
+      },
       clearRecords: () => update((s) => ({ ...s, tripHistory: [], lunchHistory: [], blockedShops: [] })),
       resetAll: () => {
         localStorage.removeItem(KEY);
@@ -457,7 +501,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         remote(() => api.putSettings(stateRef.current.settings));
       }, 600);
     }
-  }, [state, now, toasts, syncError, update, send, sync, remote, mergeTrip]);
+  }, [state, now, toasts, syncError, update, send, sync, remote, mergeTrip, mergeLunch]);
 
   return <Ctx.Provider value={app}>{children}</Ctx.Provider>;
 }

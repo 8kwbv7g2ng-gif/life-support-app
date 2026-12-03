@@ -15,6 +15,7 @@ const schema = z.object({
   SETTINGS_JSON_PATH: z.string().default(DEFAULT_SETTINGS_JSON),
   CORS_ORIGIN: z.string().optional(),
   SCHEDULER_POLL_SECONDS: z.coerce.number().min(0.5).default(2),
+  LUNCH_TICK_SECONDS: z.coerce.number().min(5).max(120).default(60),
 });
 
 export interface Config {
@@ -26,6 +27,7 @@ export interface Config {
   settingsJsonPath: string;
   corsOrigin?: string;
   schedulerPollSeconds: number;
+  lunchTickSeconds: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -44,5 +46,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     settingsJsonPath: e.SETTINGS_JSON_PATH,
     corsOrigin: e.CORS_ORIGIN,
     schedulerPollSeconds: e.SCHEDULER_POLL_SECONDS,
+    lunchTickSeconds: e.LUNCH_TICK_SECONDS,
   };
 }

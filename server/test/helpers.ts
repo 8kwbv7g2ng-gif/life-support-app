@@ -4,7 +4,8 @@ import { settingsFromJson, type RouteOption, type SettingsJson } from '@life-sup
 import { createApp } from '../src/app';
 import { createPool } from '../src/db';
 import { migrate } from '../src/migrate';
-import { notConfiguredRoutes } from '../src/services/external';
+import { MockShopSearch, notConfiguredRoutes, type ShopSearchProvider } from '../src/services/external';
+import { LunchService } from '../src/services/lunch';
 import { NotificationService } from '../src/services/notifications';
 import { FakePushGateway, type PushGateway } from '../src/services/push';
 import { FakeJobQueue, type JobQueue } from '../src/services/queue';
@@ -31,7 +32,7 @@ export async function freshDb() {
   return pool;
 }
 
-export async function harness(start: Date, opts: { queue?: JobQueue; push?: PushGateway } = {}) {
+export async function harness(start: Date, opts: { queue?: JobQueue; push?: PushGateway; shops?: ShopSearchProvider } = {}) {
   const pool = await freshDb();
   let now = start;
   const clock = () => now;
@@ -39,8 +40,9 @@ export async function harness(start: Date, opts: { queue?: JobQueue; push?: Push
   const push = opts.push ?? new FakePushGateway();
   const notifications = new NotificationService({ pool, queue, push, clock, defaultSettings, log: () => undefined });
   const trips = new TripService({ pool, notifications, clock, defaultSettings });
+  const lunch = new LunchService({ pool, notifications, shops: opts.shops ?? new MockShopSearch(), clock, defaultSettings, log: () => undefined });
   const app = createApp({
-    pool, trips, notifications, routes: notConfiguredRoutes,
+    pool, trips, lunch, notifications, routes: notConfiguredRoutes,
     webToken: WEB, agentToken: AGENT, vapidPublicKey: 'test-public-key',
   });
   const req = async (method: string, path: string, body?: unknown, token: string | null = WEB) => {
@@ -51,7 +53,7 @@ export async function harness(start: Date, opts: { queue?: JobQueue; push?: Push
     return { status: res.status, json: text ? JSON.parse(text) : null };
   };
   return {
-    pool, queue, push, notifications, trips, app, req,
+    pool, queue, push, notifications, trips, lunch, app, req,
     setNow: (d: Date) => { now = d; },
     close: () => pool.end(),
   };

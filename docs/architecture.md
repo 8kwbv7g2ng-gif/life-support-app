@@ -98,7 +98,7 @@ web/
 
 「今日はお休み」は予約を取り消さず、送信直前の判定で止める。解除すれば、まだ時刻が来ていない予約はそのまま送られる（画面設計 4章の「取り消し・予約し直し」と同じ結果になる）。
 
-テーブル（`server/migrations/001_init.sql`）：`settings`、`push_subscriptions`、`trips`、`notifications`、`day_off`、`agent_status`、`lunch_records`。位置の座標・軌跡を持つテーブルはない。
+テーブル（`server/migrations/`）：`settings`、`push_subscriptions`、`trips`、`notifications`、`day_off`、`agent_status`、`lunch_records`、`lunch_context`（相方エージェントの報告：予定の時刻・滞在状態・自宅からの距離区分）、`lunch_checks`（お昼の判定の記録）、`lunch_blocked_shops`。位置の座標・軌跡を持つテーブルはない。
 
 ### 3-2. 日付の区切り
 
@@ -122,10 +122,14 @@ Webアプリ向け（`Authorization: Bearer <WEB_API_TOKEN>`）:
 | POST | `/api/trips/:id/feedback` | ちょうどよかった／ずれていた（+理由） | 実装 |
 | GET/PUT | `/api/day-off` | 今日はお休み（全部／お店提案だけ／解除） | 実装 |
 | GET | `/api/today` | 今日の通知数と上限、お休み | 実装 |
-| GET | `/api/history?days=14` | 履歴と集計 | 実装（移動のみ） |
+| GET | `/api/history?days=14` | 履歴と集計（移動・お昼） | 実装 |
 | GET | `/api/agent-status` | 相方エージェントの連携状態 | 実装 |
 | GET | `/api/routes/search` | 経路検索（外部 API の中継） | 501（未接続） |
-| GET | `/api/lunch/today`、POST `/api/lunch/reaction` | お昼の状態・反応 | 未実装 |
+| GET | `/api/lunch/today` | お昼の今日の状態（提案・判定の記録・状況・S1 の1行） | 実装 |
+| POST | `/api/lunch/reaction` | 反応（選んだ／見ただけ／今日はいらない）。見ただけは他を上書きしない | 実装 |
+| POST | `/api/lunch/continue` | 「続けますか？」への答え（続ける／週2回／止める）。頻度の設定を変える | 実装 |
+| POST | `/api/lunch/search` | 今いる場所で探す（通知しない・上限に数えない） | 実装 |
+| GET/POST/DELETE | `/api/lunch/blocked-shops` | この店は出さない | 実装 |
 
 相方エージェント向け（`Authorization: Bearer <AGENT_API_TOKEN>`）:
 
@@ -135,7 +139,9 @@ Webアプリ向け（`Authorization: Bearer <WEB_API_TOKEN>`）:
 | GET | `/api/agent/trips/active` | 見張るべき移動（出発監視・乗車中） | 実装 |
 | POST | `/api/agent/trips/:id/correction` | 遅れ（分）の報告。予約は後ろ倒しのみ。座標は受け取らない | 実装 |
 | PUT | `/api/agent/day-off` | 話しかけからの「今日はお休み」 | 実装 |
-| POST | `/api/agent/lunch/context`、`/api/agent/lunch/candidates` | お昼の状況・お店の候補 | 未実装 |
+| POST | `/api/agent/lunch/context` | お昼の状況：カレンダーの許可と今日の予定（時刻・予定名・場所・終日）、滞在状態（settled/moving）、自宅からの距離区分（near=500m 未満/away）、雨、おおまかな場所。座標を送ると 400 | 実装 |
+| GET | `/api/agent/lunch/today` | お昼の今日の状態（報告を続けるかの判断用） | 実装 |
+| POST | `/api/agent/lunch/candidates` | エージェントが探したお店の候補 | 未実装（店舗検索はサーバーの `ShopSearchProvider`） |
 | POST | `/api/agent/service-status` | 運行情報（取得失敗も「取れない」として送る） | 未実装 |
 
 位置の座標・軌跡はサーバーに送らず、保存もしない（企画書の方針）。エージェントは「推定区間」「遅れ」「自宅から離れているか」だけを送る。
@@ -160,7 +166,7 @@ Web アプリからは直接呼ばず、サーバー（または相方エージ�
 2. **済**：サーバーの最小実装（設定・移動プラン・お休み・履歴・Push 購読・スケジューラ・テスト通知・エージェントの遅れ補正）
 3. 経路検索 API の接続、実機（ホーム画面追加した iPhone）で Web Push の受信確認
 4. 相方エージェント API と補正
-5. お店検索 API とお昼提案の判定ジョブ（平日 11:30）
+5. お昼提案の判定ジョブ（**済**：時間帯の開始・30分後・60分後、店舗検索はモック）、お店検索 API の接続
 6. 試し運転モード（詳細設計 5章 #12）
 
 ## 6. 未決事項

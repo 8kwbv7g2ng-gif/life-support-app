@@ -165,7 +165,14 @@ export interface LunchRecord {
   shops: Shop[];
   chosenShopId?: string;
   reaction: LunchReaction;
+  /** 以下はサーバーが持つ記録（モックでは省略） */
+  source?: 'auto' | 'manual';
+  continueAsked?: boolean;
+  continueAnswer?: LunchContinueAnswer | 'auto_twice_weekly';
+  notificationStatus?: NotificationStatus;
 }
+
+export type LunchContinueAnswer = 'continue' | 'twice_weekly' | 'off';
 
 export interface TripRecord {
   tripId: string;

@@ -10,6 +10,7 @@ import type {
   TripPlan,
 } from './types';
 import { addMin, inRange, toMin } from './time';
+import { LUNCH_MIN_FREE_MIN, lunchDays } from './lunch';
 import { alightBefore, delayLate, delayMissed, transferBefore } from './templates';
 
 // ---------- 4-1 優先順位と上限 ----------
@@ -152,16 +153,19 @@ export function decideLunch(
 ): LunchDecision {
   const L = settings.lunch;
   if (L.frequency === 'off') return { ok: false, reason: 'お店提案は止めています' };
+  if (L.frequency === 'twice_weekly' && L.weekdays.includes(opts.weekday as never) && !lunchDays(settings).includes(opts.weekday as never)) {
+    return { ok: false, reason: '週2回（火・木）に減らしています' };
+  }
   if (opts.dayOff) return { ok: false, reason: '今日はお休みにしています' };
   if (opts.alreadySuggestedToday) return { ok: false, reason: '今日はもう提案しました' };
-  if (!L.weekdays.includes(opts.weekday as never) || opts.isHoliday) return { ok: false, reason: '今日は提案する曜日ではありません' };
+  if (!lunchDays(settings).includes(opts.weekday as never) || opts.isHoliday) return { ok: false, reason: '今日は提案する曜日ではありません' };
   if (toMin(opts.now) < toMin(L.windowStart)) return { ok: false, reason: `${L.windowStart}に判定します` };
   if (toMin(opts.now) >= toMin(L.windowEnd)) return { ok: false, reason: 'お昼の時間帯を過ぎました' };
   if (ctx.hasLunchEvent) return { ok: false, reason: '昼に予定があるので今日は出しません' };
   if (!ctx.awayFromHome) return { ok: false, reason: '自宅にいるため出していません' };
   if (!ctx.settled) return { ok: false, reason: '移動中のため、落ち着いてから判定します' };
   if (opts.riding) return { ok: false, reason: '移動中のため出していません' };
-  if (!ctx.freeFrom || !ctx.freeTo || toMin(ctx.freeTo) - toMin(ctx.freeFrom) < 45) {
+  if (!ctx.freeFrom || !ctx.freeTo || toMin(ctx.freeTo) - toMin(ctx.freeFrom) < LUNCH_MIN_FREE_MIN) {
     return { ok: false, reason: '45分以上の空き時間がありません' };
   }
   return { ok: true };
@@ -177,6 +181,8 @@ export interface RankInput {
   recentlyChosenIds: string[];
   blockedIds: string[];
   notChosenLastTimeIds: string[];
+  /** 過去に選んだ店のジャンル（3-4「ジャンルの好みに＋1として次回から使う」） */
+  chosenGenres?: string[];
 }
 
 export function walkLimit(settings: AppSettings, raining: boolean): number {
@@ -201,6 +207,7 @@ export function rankShops(input: RankInput): Shop[] {
 
   const score = (s: Shop) =>
     (L.favoriteGenres.includes(s.genre) ? 2 : 0) +
+    (input.chosenGenres?.includes(s.genre) ? 1 : 0) +
     (1 - s.walkMin / limit) * 2 +
     (s.rating ?? 0) -
     (s.priceMaxYen === undefined ? 1 : 0) -
