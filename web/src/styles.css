@@ -230,3 +230,39 @@ input[type='range'] { padding: 0; accent-color: var(--primary); }
 .legend .week-cell { min-height: 14px; width: 14px; display: inline-block; cursor: default; border-width: 1px; }
 .week-panel { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
 .field small.error { color: var(--danger); }
+
+/* ---- 貯金キャラ（キャラパネル・へや・ずかん・演出） ---- */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.pet-panel-main { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.pet-tap { appearance: none; border: 0; background: radial-gradient(circle at 50% 60%, #FFF3D1 0, transparent 70%); border-radius: 50%; padding: 0; cursor: pointer; flex: none; }
+.pet-info { display: grid; gap: 4px; justify-items: start; }
+.pet-name { font-size: 1.15rem; }
+.pet-affection { margin: 0; color: #C8524A; font-weight: 600; }
+.pet-links { margin-top: 8px; }
+.pet-links .btn { flex: 1; }
+.stage-steps { list-style: none; display: flex; gap: 6px; padding: 0; margin: 2px 0; }
+.stage-steps li { width: 18px; height: 8px; border-radius: 4px; background: var(--line); }
+.stage-steps li.reached { background: #E9B730; }
+.stage-steps li[aria-current='step'] { outline: 2px solid #B8860B; }
+.pet-bounce { animation: pet-bounce 0.6s ease-in-out 3; transform-origin: 50% 100%; }
+.pet-wobble { animation: pet-wobble 2.4s ease-in-out infinite; transform-origin: 60px 100px; }
+@keyframes pet-bounce { 0%, 100% { transform: translateY(0) scale(1, 1); } 40% { transform: translateY(-8px) scale(0.96, 1.04); } 70% { transform: translateY(0) scale(1.04, 0.96); } }
+@keyframes pet-wobble { 0%, 80%, 100% { transform: rotate(0); } 85% { transform: rotate(-6deg); } 90% { transform: rotate(6deg); } 95% { transform: rotate(-3deg); } }
+@media (prefers-reduced-motion: reduce) { .pet-bounce, .pet-wobble { animation: none; } }
+.pet-overlay { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.35); display: flex; align-items: center; justify-content: center; padding: 24px; }
+.pet-overlay-card { background: var(--card); border-radius: var(--radius); padding: 20px; text-align: center; max-width: 340px; display: grid; justify-items: center; gap: 8px; }
+.pet-overlay-card.evolve { box-shadow: 0 0 0 4px #E9B730, 0 0 40px #E9B730; }
+.pet-overlay-card p { margin: 0; }
+.meal-icon { font-size: 1.6rem; margin-right: 4px; }
+.evolve-text { font-weight: 700; font-size: 1.1rem; }
+.room { border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); margin-bottom: 12px; line-height: 0; }
+.points { font-size: 1.5rem; color: #B8860B; }
+.item-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.item-list li { display: flex; align-items: center; gap: 10px; }
+.item-list li.locked svg { opacity: 0.35; }
+.item-text { flex: 1; display: grid; }
+.zukan-grid { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+.zukan-grid.small { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.zukan-grid li { display: grid; justify-items: center; text-align: center; gap: 2px; }
+.zukan-grid li.locked svg { filter: brightness(0) opacity(0.2); }
+.certificate { margin-top: 8px; }

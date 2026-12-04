@@ -136,7 +136,7 @@ function StartForm() {
           <WeekdaySelect value={weekday} onChange={setWeekday} />
         </Field>
       )}
-      <Field label="お知らせの時刻" note="貯金曜日のこの時刻に「今週の貯金は◯円です」と通知します。2日後までに記録がなければ、もう一度だけお知らせします">
+      <Field label="お知らせの時刻" note="貯金曜日のこの時刻に「今週のごはんは◯円です」と通知します。2日後までに記録がなければ、もう一度だけお知らせします">
         <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
       </Field>
       <p className="hint">

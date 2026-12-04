@@ -134,11 +134,11 @@ describe('開始 → 記録 → 集計（API）', () => {
 });
 
 describe('週次リマインドと未記録フォロー（ジョブ）', () => {
-  it('週次：貯金日の指定時刻に「今週の貯金は◯円です」。送ったら次の週を予約する', async () => {
+  it('週次：貯金日の指定時刻に「今週のごはんは◯円です」。送ったら次の週を予約する', async () => {
     const id = (await start()).current.challenge.id;
     const out = await runJob(`savings:${id}:w1:weekly`);
     expect(out).toEqual({ status: 'sent', delivered: 1 });
-    expect(push().sent.at(-1)?.payload).toMatchObject({ title: '今週の貯金は100円です', url: '/savings?week=1', kind: 'savings_weekly' });
+    expect(push().sent.at(-1)?.payload).toMatchObject({ title: '今週のごはんは100円です', url: '/savings?week=1', kind: 'savings_weekly' });
     expect((await scheduled()).map((s) => s.id)).toEqual([`savings:${id}:w1:followup`, `savings:${id}:w2:weekly`]);
     expect((await scheduled())[1].at).toBe(jst('2026-12-12T09:00:00').toISOString());
   });
@@ -161,12 +161,12 @@ describe('週次リマインドと未記録フォロー（ジョブ）', () => {
     expect((await scheduled()).map((s) => s.id)).toContain(`savings:${id}:w2:weekly`);
   });
 
-  it('フォロー：貯金日の2日後、未記録なら「今週の貯金、まだ記録がありません」を1回だけ', async () => {
+  it('フォロー：貯金日の2日後、未記録なら「ごはん、まだみたいです」を1回だけ', async () => {
     const id = (await start()).current.challenge.id;
     await runJob(`savings:${id}:w1:weekly`);
     const out = await runJob(`savings:${id}:w1:followup`);
     expect(out.status).toBe('sent');
-    expect(push().sent.at(-1)?.payload).toMatchObject({ title: '今週の貯金、まだ記録がありません', actions: ['貯金した', '今週はスキップ'] });
+    expect(push().sent.at(-1)?.payload).toMatchObject({ title: 'ごはん、まだみたいです', actions: ['貯金した', '今週はスキップ'] });
     // 次のフォローは第2週の分。第1週のフォローはもう予約されない
     expect((await scheduled()).map((s) => s.id)).toEqual([`savings:${id}:w2:weekly`, `savings:${id}:w2:followup`]);
     await h.savings.tick();
@@ -246,7 +246,7 @@ describe('節目・完走（記録時にすぐ送る）', () => {
     expect(r.json.current.summary).toMatchObject({ total: 1300, percent: 25, milestones: [25] });
     expect(r.json.celebrations).toHaveLength(1);
     expect(r.json.celebrations[0]).toMatchObject({ kind: 'savings_milestone', milestone: 25, delivery: { status: 'sent', delivered: 1 } });
-    expect(push().sent.at(-1)?.payload).toMatchObject({ title: '貯金が4分の1まできました', body: '累計1,300円です。' });
+    expect(push().sent.at(-1)?.payload).toMatchObject({ title: 'こがねまるが進化しそうです', body: '累計1,300円です。' });
 
     await record(13, 'none');
     expect((await record(13, 'done')).json.celebrations).toEqual([]);
@@ -272,7 +272,7 @@ describe('節目・完走（記録時にすぐ送る）', () => {
     const r = await record(52, 'done');
     expect(r.json.current.summary).toMatchObject({ total: 5200, percent: 100, finalWeekRecorded: true });
     expect(r.json.celebrations.map((c: { kind: string }) => c.kind)).toEqual(['savings_complete']);
-    expect(push().sent.at(-1)?.payload).toMatchObject({ title: '52週完走です', body: '合計5,200円貯まりました。' });
+    expect(push().sent.at(-1)?.payload).toMatchObject({ title: '卒業のときがきました', body: '合計5,200円貯まりました。' });
     expect(await notification(`savings:${id}:milestone:100`)).toMatchObject({ status: 'skipped', skip_reason: '完走の通知にまとめた' });
     // 52週が終わった後は、週次もフォローも予約しない
     expect(await scheduled()).toEqual([]);

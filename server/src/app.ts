@@ -160,6 +160,14 @@ export function createApp(d: AppDeps) {
     return c.json(await d.savings.record(weekNo, status));
   });
 
+  // 貯金キャラ（docs/savings-game-layer-design.md 11章）
+  web.post('/savings/pet/pat', async (c) => c.json(await d.savings.pat()));
+  web.patch('/savings/pet', async (c) => c.json(await d.savings.rename((await body(c, s.petRenameSchema)).name)));
+  web.post('/savings/pet/items/:itemId/buy', async (c) => c.json(await d.savings.buy(c.req.param('itemId')), 201));
+  web.put('/savings/pet/items/:itemId', async (c) =>
+    c.json(await d.savings.equip(c.req.param('itemId'), (await body(c, s.petEquipSchema)).equipped)));
+  web.get('/savings/zukan', async (c) => c.json(await d.savings.zukan()));
+
   // ---------- 相方エージェント向け ----------
   const agent = new Hono();
   agent.use('*', bearer(d.agentToken, '相方エージェント'));

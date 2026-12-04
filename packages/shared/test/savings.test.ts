@@ -280,13 +280,15 @@ describe('通知の予約（4章・5章 ジョブ）', () => {
 });
 
 describe('通知文', () => {
-  it('読み上げで一度で分かる短い文', () => {
-    expect(savingsWeekly({ weekNo: 3, amount: 300 }).title).toBe('今週の貯金は300円です');
-    expect(savingsFollowup({ weekNo: 3, amount: 300 }).title).toBe('今週の貯金、まだ記録がありません');
+  it('読み上げで一度で分かる短い文。キャラの声を少しだけ混ぜる', () => {
+    expect(savingsWeekly({ weekNo: 3, amount: 300 }).title).toBe('今週のごはんは300円です');
+    expect(savingsFollowup({ weekNo: 3, amount: 300 }).title).toBe('ごはん、まだみたいです');
     const half = savingsMilestone({ milestone: 50, total: 68_900 });
-    expect(`${half.title}。${half.body}`).toBe('貯金が半分まできました。累計68,900円です。');
+    expect(`${half.title}。${half.body}`).toBe('こがねまるが進化しそうです。累計68,900円です。');
+    expect(savingsMilestone({ milestone: 25, total: 1, petName: 'まめちょき' }).title).toBe('まめちょきが進化しそうです');
+    expect(savingsMilestone({ milestone: 100, total: 1 }).title).toBe('こがねまるがレジェンドフォームになりました');
     const fin = savingsComplete({ total: 137_800 });
-    expect(`${fin.title}。${fin.body}`).toBe('52週完走です。合計137,800円貯まりました。');
+    expect(`${fin.title}。${fin.body}`).toBe('卒業のときがきました。合計137,800円貯まりました。');
   });
 });
 

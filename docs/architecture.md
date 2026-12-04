@@ -61,6 +61,7 @@ packages/shared/src/            Web とサーバーで共有する純粋な Type
   rules.ts                      優先度・上限・静かな時間帯・今日はお休み・遅れの補正・お店の絞り込み
   settings.ts                   docs/settings.json → 設定、設定の部分更新
   savings.ts                    52週貯金：金額・週番号・集計・節目・予約する通知・通知文（純粋関数）
+  savingsGame.ts                貯金キャラ（ゲーム層）：ステージ・分岐・なかよし度・ポイント・アイテム・ずかん（純粋関数）
 web/
   public/manifest.webmanifest, sw.js, icon.svg
   src/
@@ -73,7 +74,9 @@ web/
     state/AppState.tsx          画面の状態（モック時は localStorage、サーバー接続時はサーバーのキャッシュ）
     state/savingsLocal.ts       52週貯金のモック（サーバーなしのとき端末内に記録）
     screens/S0..S8              9画面
-    screens/S10Savings.tsx      52週貯金の詳細（ホームのカード SavingsCard・設定の SavingsSettings から開く。タブは増やさない）
+    screens/S10Savings.tsx      52週貯金の詳細（ホームのキャラパネル SavingsCard・設定の SavingsSettings から開く。タブは増やさない）
+    screens/S11Room.tsx, S12Zukan.tsx  貯金キャラのへや・ずかん（docs/savings-game-layer-design.md）
+    components/PetSprite.tsx    貯金キャラの絵（SVG）。キャラの見た目はここだけで描く
 ```
 
 画面設計 4章「テンプレートはサーバーの1か所で管理し、通知とプレビューで同じものを使う」を満たすため、テンプレートと判定は `packages/shared` に置き、サーバーの送信と画面のプレビュー（S3・S8）が同じ関数を使う。
@@ -103,7 +106,7 @@ web/
 
 「今日はお休み」は予約を取り消さず、送信直前の判定で止める。解除すれば、まだ時刻が来ていない予約はそのまま送られる（画面設計 4章の「取り消し・予約し直し」と同じ結果になる）。
 
-テーブル（`server/migrations/`）：`settings`、`push_subscriptions`、`trips`、`notifications`、`day_off`、`agent_status`、`lunch_records`、`lunch_context`（相方エージェントの報告：予定の時刻・滞在状態・自宅からの距離区分）、`lunch_checks`（お昼の判定の記録）、`lunch_blocked_shops`、`savings_challenges`（52週貯金。実施中は1件だけ）、`savings_entries`（週ごとの済／スキップ。未記録は行なし）。位置の座標・軌跡を持つテーブルはない。
+テーブル（`server/migrations/`）：`settings`、`push_subscriptions`、`trips`、`notifications`、`day_off`、`agent_status`、`lunch_records`、`lunch_context`（相方エージェントの報告：予定の時刻・滞在状態・自宅からの距離区分）、`lunch_checks`（お昼の判定の記録）、`lunch_blocked_shops`、`savings_challenges`（52週貯金。実施中は1件だけ）、`savings_entries`（週ごとの済／スキップ。未記録は行なし）、`savings_pets`（貯金キャラ：名前・なでた回数）、`savings_pet_items`（交換したアイテムと着けているか）。位置の座標・軌跡を持つテーブルはない。
 
 ### 3-2. 日付の区切り
 
@@ -139,6 +142,10 @@ Webアプリ向け（`Authorization: Bearer <WEB_API_TOKEN>`）:
 | POST | `/api/savings/challenges` | 開始（方式・基本額・曜日・通知時刻・次の貯金曜日から／今日から）。実施中があれば 409 | 実装 |
 | PATCH | `/api/savings/challenges/:id` | 曜日・通知時刻の変更（方式・基本額は 400） | 実装 |
 | POST | `/api/savings/challenges/:id/abandon` `complete` `reset` | 中断／終了（達成）／リセット（同じ設定で始め直す） | 実装 |
+| POST | `/api/savings/pet/pat` | 貯金キャラをなでる（1日1回、2回目は 409） | 実装 |
+| PATCH | `/api/savings/pet` | キャラの名前の変更 | 実装 |
+| POST/PUT | `/api/savings/pet/items/:itemId(/buy)` | アイテムの交換／着ける・置く | 実装 |
+| GET | `/api/savings/zukan` | ずかん（フォーム・アイテム・卒業アルバム） | 実装 |
 | PUT | `/api/savings/entries/:weekNo` | 週の記録 `status` は `done`／`skipped`／`none`（none=取り消し）。節目・完走ならその場で通知 | 実装 |
 
 相方エージェント向け（`Authorization: Bearer <AGENT_API_TOKEN>`）:

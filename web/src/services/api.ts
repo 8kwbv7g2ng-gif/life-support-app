@@ -9,6 +9,9 @@ import type {
   LunchFrequency,
   LunchReaction,
   LunchRecord,
+  Meal,
+  PetStage,
+  PetView,
   RenderedNotification,
   RouteOption,
   SavingsChallenge,
@@ -18,6 +21,7 @@ import type {
   SavingsStart,
   SavingsView,
   Shop,
+  Zukan,
   ScheduledNotification,
   TripFeedback,
   TripPlan,
@@ -68,6 +72,14 @@ export interface SavingsCurrent {
     total: number;
     doneWeeks: number;
   }[];
+  /** 実施中のチャレンジのキャラ（ゲーム層） */
+  pet: PetView | null;
+}
+
+/** 記録の演出（ごはん・進化） */
+export interface SavingsRecordEffects {
+  feed: (Meal & { amount: number; points: number }) | null;
+  evolution: { from: PetStage; to: PetStage } | null;
 }
 
 export interface SavingsCelebration {
@@ -144,5 +156,11 @@ export const api = {
   savingsEnd: (id: string, how: 'abandon' | 'complete' | 'reset') =>
     call<SavingsCurrent>('POST', `/savings/challenges/${encodeURIComponent(id)}/${how}`),
   savingsRecord: (weekNo: number, status: SavingsEntryStatus | 'none') =>
-    call<SavingsCurrent & { celebrations: SavingsCelebration[] }>('PUT', `/savings/entries/${weekNo}`, { status }),
+    call<SavingsCurrent & { celebrations: SavingsCelebration[] } & SavingsRecordEffects>('PUT', `/savings/entries/${weekNo}`, { status }),
+  petPat: () => call<SavingsCurrent>('POST', '/savings/pet/pat'),
+  petRename: (name: string) => call<SavingsCurrent>('PATCH', '/savings/pet', { name }),
+  petBuy: (itemId: string) => call<SavingsCurrent>('POST', `/savings/pet/items/${encodeURIComponent(itemId)}/buy`),
+  petEquip: (itemId: string, equipped: boolean) =>
+    call<SavingsCurrent>('PUT', `/savings/pet/items/${encodeURIComponent(itemId)}`, { equipped }),
+  savingsZukan: () => call<Zukan>('GET', '/savings/zukan'),
 };
