@@ -2,7 +2,17 @@
 // サーバー（server/src/services/savings.ts）と同じ共有の純粋関数を使い、端末内（localStorage）に記録する。
 // 週次リマインドと未記録フォローの予約・送信はサーバーだけが行う（モックでは予定を表示するだけ）。
 import {
+  PET_DEFAULT_NAME,
+  albumEntry,
+  applyEquip,
+  buildZukan,
+  canPat,
   canRecordWeek,
+  itemAvailability,
+  itemById,
+  petView,
+  pointsEarned,
+  recordEffects,
   firstSavingsDate,
   newMilestones,
   plannedSavingsNotifications,
@@ -15,8 +25,10 @@ import {
   type SavingsChallenge,
   type SavingsEntry,
   type SavingsEntryStatus,
+  type PetState,
+  type Zukan,
 } from '@life-support/shared';
-import type { SavingsCelebration, SavingsCurrent, SavingsStartInput } from '../services/api';
+import type { SavingsCelebration, SavingsCurrent, SavingsRecordEffects, SavingsStartInput } from '../services/api';
 
 export interface SavingsLocal {
   challenges: SavingsChallenge[];
@@ -24,9 +36,14 @@ export interface SavingsLocal {
   /** 一度だけ送る通知（節目・完走）のID */
   sentOnce: string[];
   seq: number;
+  /** キャラ（チャレンジごと） */
+  pets?: Record<string, PetState>;
 }
 
-export const emptySavingsLocal = (): SavingsLocal => ({ challenges: [], entries: {}, sentOnce: [], seq: 0 });
+export const emptySavingsLocal = (): SavingsLocal => ({ challenges: [], entries: {}, sentOnce: [], seq: 0, pets: {} });
+
+const newPet = (name = PET_DEFAULT_NAME): PetState => ({ name, patCount: 0, lastPattedOn: null, items: [] });
+const petOf = (l: SavingsLocal, id: string): PetState => l.pets?.[id] ?? newPet();
 
 const active = (l: SavingsLocal) => l.challenges.find((c) => c.status === 'active');
 
@@ -40,16 +57,19 @@ export function localCurrent(l: SavingsLocal, now = new Date()): SavingsCurrent 
       const s = summarize(x, l.entries[x.id] ?? []);
       return { id: x.id, mode: x.mode, baseAmount: x.baseAmount, status: x.status, startedOn: x.startedOn, endedAt: x.endedAt, total: s.total, doneWeeks: s.doneWeeks };
     });
-  if (!c) return { current: null, upcoming: [], ended };
+  if (!c) return { current: null, upcoming: [], ended, pet: null };
   const entries = l.entries[c.id] ?? [];
+  const today = serviceDate(now);
+  const view = savingsView(c, entries, today);
   return {
-    current: savingsView(c, entries, serviceDate(now)),
+    current: view,
     upcoming: plannedSavingsNotifications(c, entries, now).map((p) => ({ kind: p.kind, weekNo: p.weekNo, at: p.at.toISOString() })),
     ended,
+    pet: petView(c, entries, petOf(l, c.id), today, view.summary),
   };
 }
 
-export function localStart(l: SavingsLocal, input: SavingsStartInput, now = new Date()): SavingsLocal {
+export function localStart(l: SavingsLocal, input: SavingsStartInput, now = new Date(), petName?: string): SavingsLocal {
   if (active(l)) throw new Error('実施中のチャレンジがあります');
   const id = `local-${l.seq + 1}`;
   const first = firstSavingsDate(serviceDate(now), input.weekday, input.start);
@@ -62,7 +82,13 @@ export function localStart(l: SavingsLocal, input: SavingsStartInput, now = new 
     status: 'active',
     createdAt: now.toISOString(),
   };
-  return { ...l, seq: l.seq + 1, challenges: [...l.challenges, c], entries: { ...l.entries, [id]: [] } };
+  return {
+    ...l,
+    seq: l.seq + 1,
+    challenges: [...l.challenges, c],
+    entries: { ...l.entries, [id]: [] },
+    pets: { ...l.pets, [id]: newPet(petName) },
+  };
 }
 
 function mapActive(l: SavingsLocal, id: string, fn: (c: SavingsChallenge) => SavingsChallenge): SavingsLocal {
@@ -86,7 +112,8 @@ export function localEnd(l: SavingsLocal, id: string, how: 'abandon' | 'complete
   if (!c) return l;
   const ended = mapActive(l, id, (x) => ({ ...x, status: how === 'complete' ? 'completed' : 'abandoned', endedAt: now.toISOString() }));
   if (how !== 'reset') return ended;
-  return localStart(ended, { mode: c.mode, baseAmount: c.baseAmount, weekday: c.weekday, notifyTime: c.notifyTime, start: 'next' }, now);
+  // 新しいたまごから。名前は引き継ぐ
+  return localStart(ended, { mode: c.mode, baseAmount: c.baseAmount, weekday: c.weekday, notifyTime: c.notifyTime, start: 'next' }, now, petOf(l, id).name);
 }
 
 /** 記録（済・スキップ・取り消し）。節目・完走に新しく届いたら、送る通知を返す（サーバーと同じ判定） */
@@ -95,9 +122,10 @@ export function localRecord(
   weekNo: number,
   status: SavingsEntryStatus | 'none',
   now = new Date(),
-): { next: SavingsLocal; celebrations: SavingsCelebration[] } {
+): { next: SavingsLocal; celebrations: SavingsCelebration[]; effects: SavingsRecordEffects } {
+  const none: SavingsRecordEffects = { feed: null, evolution: null };
   const c = active(l);
-  if (!c || !canRecordWeek(c, weekNo, serviceDate(now))) return { next: l, celebrations: [] };
+  if (!c || !canRecordWeek(c, weekNo, serviceDate(now))) return { next: l, celebrations: [], effects: none };
   const before = l.entries[c.id] ?? [];
   const after =
     status === 'none'
@@ -105,10 +133,11 @@ export function localRecord(
       : [...before.filter((e) => e.weekNo !== weekNo), { weekNo, status, recordedAt: now.toISOString() }].sort((a, b) => a.weekNo - b.weekNo);
   let next: SavingsLocal = { ...l, entries: { ...l.entries, [c.id]: after } };
   const celebrations: SavingsCelebration[] = [];
-  if (status === 'none') return { next, celebrations };
-
   const sBefore = summarize(c, before);
   const sAfter = summarize(c, after);
+  const effects = recordEffects(c, weekNo, status, sBefore, sAfter);
+  if (status === 'none') return { next, celebrations, effects };
+  const petName = petOf(l, c.id).name;
   const once = (id: string) => {
     if (next.sentOnce.includes(id)) return false;
     next = { ...next, sentOnce: [...next.sentOnce, id] };
@@ -121,8 +150,53 @@ export function localRecord(
   }
   for (const m of newMilestones(sBefore, sAfter)) {
     if (once(`savings:${c.id}:milestone:${m}`) && !(completed && m === 100)) {
-      celebrations.push({ kind: 'savings_milestone', milestone: m, rendered: savingsMilestone({ milestone: m, total: sAfter.total }) });
+      celebrations.push({ kind: 'savings_milestone', milestone: m, rendered: savingsMilestone({ milestone: m, total: sAfter.total, petName }) });
     }
   }
-  return { next, celebrations };
+  return { next, celebrations, effects };
+}
+
+// ---------- キャラ（ゲーム層） ----------
+
+/** 実施中のキャラを変える。失敗したら理由を投げる（サーバーと同じ判定） */
+function mapPet(l: SavingsLocal, fn: (pet: PetState, c: SavingsChallenge) => PetState): SavingsLocal {
+  const c = active(l);
+  if (!c) throw new Error('実施中のチャレンジがありません');
+  return { ...l, pets: { ...l.pets, [c.id]: fn(petOf(l, c.id), c) } };
+}
+
+export function localPat(l: SavingsLocal, now = new Date()): SavingsLocal {
+  const today = serviceDate(now);
+  return mapPet(l, (pet) => {
+    if (!canPat(pet.lastPattedOn, today)) throw new Error('今日はもうなでました。また明日なでてください');
+    return { ...pet, patCount: pet.patCount + 1, lastPattedOn: today };
+  });
+}
+
+export function localRename(l: SavingsLocal, name: string): SavingsLocal {
+  return mapPet(l, (pet) => ({ ...pet, name }));
+}
+
+export function localBuy(l: SavingsLocal, itemId: string, now = new Date()): SavingsLocal {
+  const item = itemById(itemId);
+  if (!item) throw new Error('そのアイテムはありません');
+  return mapPet(l, (pet, c) => {
+    const entries = l.entries[c.id] ?? [];
+    const balance = pointsEarned(c, entries) - pet.items.reduce((sum, i) => sum + i.price, 0);
+    const avail = itemAvailability(item, { milestones: summarize(c, entries).milestones, owned: pet.items, balance });
+    if (avail === 'owned') throw new Error(`${item.name}はもう持っています`);
+    if (avail === 'locked') throw new Error(`${item.name}は節目（${item.milestone}%）に届くと手に入ります`);
+    if (avail === 'short') throw new Error(`ポイントが足りません（あと${item.price - balance}P）`);
+    return { ...pet, items: [...pet.items, { itemId, price: item.price, equipped: false, acquiredAt: now.toISOString() }] };
+  });
+}
+
+export function localEquip(l: SavingsLocal, itemId: string, equipped: boolean): SavingsLocal {
+  return mapPet(l, (pet) => ({ ...pet, items: applyEquip(pet.items, itemId, equipped) }));
+}
+
+export function localZukan(l: SavingsLocal): Zukan {
+  const albums = l.challenges.map((c) => albumEntry(c, l.entries[c.id] ?? [], petOf(l, c.id)));
+  const items = Object.values(l.pets ?? {}).flatMap((p) => p.items.map((i) => i.itemId));
+  return buildZukan(albums, [...new Set(items)]);
 }

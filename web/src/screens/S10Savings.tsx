@@ -6,7 +6,9 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useApp } from '../state/AppState';
 import { Badge, Banner, Card, MockNote, PageHeader } from '../components/ui';
+import { PetSprite } from '../components/PetSprite';
 import {
+  FORM_LABEL,
   MILESTONE_LABEL,
   SAVINGS_MILESTONES,
   SAVINGS_MODE_LABEL,
@@ -82,6 +84,8 @@ export function S10Savings() {
         </Banner>
       )}
 
+      {app.savings.pet && <StageCard />}
+
       <Card title="進み具合">
         <p className="big-number">
           {formatYenExact(s.total)} <span>／ {formatYenExact(s.target)}（{s.percent}%）</span>
@@ -112,7 +116,7 @@ export function S10Savings() {
         <Upcoming />
       </Card>
 
-      <Card title="52週の記録">
+      <Card title="成長の記録（52週）">
         <p className="hint">マスをタップすると、その週を記録・スキップ・取り消しできます。</p>
         <div className="week-grid" role="list">
           {v.weeks.map((w) => (
@@ -158,6 +162,30 @@ export function S10Savings() {
       <Link to="/settings#savings" className="btn block">曜日・通知時刻の変更、終了・中断</Link>
       {!serverMode && <MockNote>記録はこの端末に保存します。週次リマインドと未記録フォローの通知は、サーバー接続時にサーバーが送ります。</MockNote>}
     </div>
+  );
+}
+
+/** キャラの成長ステージと次の進化 */
+function StageCard() {
+  const pet = useApp().savings.pet!;
+  return (
+    <Card title="成長ステージ">
+      <div className="pet-panel-main">
+        <PetSprite stage={pet.stage} form={pet.form} hat={pet.equipped.hat} accessory={pet.equipped.accessory} size={96} />
+        <div className="pet-info">
+          <strong className="pet-name">{pet.name}</strong>
+          <Badge tone="info">{pet.form ? FORM_LABEL[pet.form] : pet.stageLabel}</Badge>
+          <ol className="stage-steps" aria-label="成長ステージ">
+            {[0, 1, 2, 3, 4, 5].map((st) => (
+              <li key={st} className={st <= pet.stage ? 'reached' : ''} aria-current={st === pet.stage ? 'step' : undefined}>
+                <span className="sr-only">{st <= pet.stage ? '到達' : 'まだ'}</span>
+              </li>
+            ))}
+          </ol>
+          <small className="muted">{pet.next ? `次の進化（${pet.next.label}）：${pet.next.condition}` : '卒業しました'}</small>
+        </div>
+      </div>
+    </Card>
   );
 }
 

@@ -1,6 +1,8 @@
 // 52週貯金チャレンジのデータアクセス（savings_challenges / savings_entries と、貯金の通知）
 import {
   parseSavingsNotificationId,
+  type OwnedItem,
+  type PetState,
   type SavingsChallenge,
   type SavingsChallengeStatus,
   type SavingsEntry,
@@ -182,4 +184,68 @@ export async function reminderObsoleteReason(q: Queryable, notificationId: strin
 
 export async function cancelReminder(q: Queryable, id: string, reason: string): Promise<void> {
   await q.query(`UPDATE notifications SET status = 'cancelled', skip_reason = $2 WHERE id = $1 AND status = 'scheduled'`, [id, reason]);
+}
+
+// ---------- キャラ（ゲーム層） ----------
+
+export async function getPet(q: Queryable, challengeId: string, forUpdate = false): Promise<PetState | null> {
+  const { rows } = await q.query<{ name: string; pat_count: number; last_patted_on: string | null }>(
+    `SELECT name, pat_count, last_patted_on FROM savings_pets WHERE challenge_id = $1${forUpdate ? ' FOR UPDATE' : ''}`,
+    [challengeId],
+  );
+  const r = rows[0];
+  if (!r) return null;
+  return { name: r.name, patCount: r.pat_count, lastPattedOn: r.last_patted_on, items: await listPetItems(q, challengeId) };
+}
+
+/** キャラがいなければ作る（マイグレーション前のチャレンジや、作り損ねた場合の保険） */
+export async function ensurePet(q: Queryable, challengeId: string, name?: string): Promise<void> {
+  await q.query(
+    `INSERT INTO savings_pets (challenge_id, name) VALUES ($1, COALESCE($2, 'こがねまる')) ON CONFLICT (challenge_id) DO NOTHING`,
+    [challengeId, name ?? null],
+  );
+}
+
+export async function renamePet(q: Queryable, challengeId: string, name: string): Promise<void> {
+  await q.query('UPDATE savings_pets SET name = $2 WHERE challenge_id = $1', [challengeId, name]);
+}
+
+export async function recordPat(q: Queryable, challengeId: string, day: string): Promise<void> {
+  await q.query(
+    'UPDATE savings_pets SET pat_count = pat_count + 1, last_patted_on = $2 WHERE challenge_id = $1',
+    [challengeId, day],
+  );
+}
+
+export async function listPetItems(q: Queryable, challengeId: string): Promise<OwnedItem[]> {
+  const { rows } = await q.query<{ item_id: string; price: number; equipped: boolean; acquired_at: Date }>(
+    'SELECT item_id, price, equipped, acquired_at FROM savings_pet_items WHERE challenge_id = $1 ORDER BY acquired_at, item_id',
+    [challengeId],
+  );
+  return rows.map((r) => ({ itemId: r.item_id, price: r.price, equipped: r.equipped, acquiredAt: r.acquired_at.toISOString() }));
+}
+
+export async function insertPetItem(q: Queryable, challengeId: string, itemId: string, price: number, at: Date): Promise<void> {
+  await q.query(
+    'INSERT INTO savings_pet_items (challenge_id, item_id, price, acquired_at) VALUES ($1,$2,$3,$4)',
+    [challengeId, itemId, price, at],
+  );
+}
+
+export async function setPetItemsEquipped(q: Queryable, challengeId: string, items: OwnedItem[]): Promise<void> {
+  for (const i of items) {
+    await q.query('UPDATE savings_pet_items SET equipped = $3 WHERE challenge_id = $1 AND item_id = $2', [challengeId, i.itemId, i.equipped]);
+  }
+}
+
+/** これまでのすべてのチャレンジ（ずかん用。新しい順） */
+export async function listAllChallenges(q: Queryable): Promise<SavingsChallenge[]> {
+  const { rows } = await q.query<ChallengeRow>('SELECT * FROM savings_challenges ORDER BY id DESC');
+  return rows.map(toChallenge);
+}
+
+/** これまでに手に入れたアイテムの ID（チャレンジをまたいで） */
+export async function listAllItemIds(q: Queryable): Promise<string[]> {
+  const { rows } = await q.query<{ item_id: string }>('SELECT DISTINCT item_id FROM savings_pet_items ORDER BY item_id');
+  return rows.map((r) => r.item_id);
 }

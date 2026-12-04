@@ -41,10 +41,25 @@ import {
   type LunchToday,
   type SavingsCelebration,
   type SavingsCurrent,
+  type SavingsRecordEffects,
   type SavingsStartInput,
   type TripView,
 } from '../services/api';
-import { emptySavingsLocal, localCurrent, localEnd, localRecord, localStart, localUpdate, type SavingsLocal } from './savingsLocal';
+import {
+  emptySavingsLocal,
+  localBuy,
+  localCurrent,
+  localEnd,
+  localEquip,
+  localPat,
+  localRecord,
+  localRename,
+  localStart,
+  localUpdate,
+  localZukan,
+  type SavingsLocal,
+} from './savingsLocal';
+import type { Zukan } from '@life-support/shared';
 
 const KEY = 'lsa-state-v1';
 
@@ -218,6 +233,16 @@ interface AppApi {
   endSavings(how: 'abandon' | 'complete' | 'reset'): void;
   /** 週の記録（済・スキップ・取り消し）。節目・完走に届いたら知らせる */
   recordSavings(weekNo: number, status: SavingsEntryStatus | 'none'): Promise<void>;
+  /** 貯金キャラ：ごはん・進化の演出（表示中のもの） */
+  petEvent: SavingsRecordEffects | null;
+  dismissPetEvent(): void;
+  /** なでる。失敗したら理由を返す */
+  patPet(): Promise<string | null>;
+  renamePet(name: string): Promise<string | null>;
+  /** アイテムを手に入れる。失敗したら理由を返す */
+  buyItem(itemId: string): Promise<string | null>;
+  equipItem(itemId: string, equipped: boolean): Promise<string | null>;
+  loadZukan(): Promise<Zukan | null>;
 }
 
 const Ctx = createContext<AppApi | null>(null);
@@ -227,6 +252,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [now, setNow] = useState(nowHHMM());
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [syncError, setSyncError] = useState<string>();
+  const [petEvent, setPetEvent] = useState<SavingsRecordEffects | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
   const settingsTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -352,7 +378,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const app = useMemo<AppApi>(() => {
     const today = serviceDate();
     const savings = serverMode
-      ? state.savingsServer ?? { current: null, upcoming: [], ended: [] }
+      ? state.savingsServer ?? { current: null, upcoming: [], ended: [], pet: null }
       : localCurrent(state.savingsLocal ?? emptySavingsLocal());
     const savingsId = savings.current?.challenge.id;
     const setSavings = (v: SavingsCurrent) => update((s) => ({ ...s, savingsServer: v }));
@@ -365,8 +391,34 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         else void send(c.rendered, { countable: true });
       }
     };
+    /** キャラの操作。サーバーなら API、モックなら端末内。失敗は理由（画面に出す）を返す */
+    const petAction = async (server: () => Promise<SavingsCurrent>, local: (l: SavingsLocal) => SavingsLocal): Promise<string | null> => {
+      try {
+        if (serverMode) setSavings(await server());
+        else {
+          const next = local(stateRef.current.savingsLocal ?? emptySavingsLocal());
+          updateLocal(() => next);
+        }
+        return null;
+      } catch (e) {
+        return (e as Error).message;
+      }
+    };
+    const showEffects = (e: SavingsRecordEffects) => {
+      if (e.feed || e.evolution) setPetEvent({ feed: e.feed, evolution: e.evolution });
+    };
     return {
       savings,
+      petEvent,
+      dismissPetEvent: () => setPetEvent(null),
+      patPet: () => petAction(() => api.petPat(), (l) => localPat(l)),
+      renamePet: (name) => petAction(() => api.petRename(name), (l) => localRename(l, name)),
+      buyItem: (itemId) => petAction(() => api.petBuy(itemId), (l) => localBuy(l, itemId)),
+      equipItem: (itemId, equipped) => petAction(() => api.petEquip(itemId, equipped), (l) => localEquip(l, itemId, equipped)),
+      loadZukan: async () => {
+        if (!serverMode) return localZukan(stateRef.current.savingsLocal ?? emptySavingsLocal());
+        return (await remote(() => api.savingsZukan())) ?? null;
+      },
       startSavings: async (input) => {
         if (serverMode) {
           try {
@@ -398,13 +450,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         if (serverMode) {
           const r = await remote(() => api.savingsRecord(weekNo, status));
           if (r) {
-            setSavings({ current: r.current, upcoming: r.upcoming, ended: r.ended });
+            setSavings({ current: r.current, upcoming: r.upcoming, ended: r.ended, pet: r.pet });
+            showEffects(r);
             celebrate(r.celebrations);
           }
           return;
         }
-        const { next, celebrations } = localRecord(stateRef.current.savingsLocal ?? emptySavingsLocal(), weekNo, status);
+        const { next, celebrations, effects } = localRecord(stateRef.current.savingsLocal ?? emptySavingsLocal(), weekNo, status);
         updateLocal(() => next);
+        showEffects(effects);
         celebrate(celebrations);
       },
       state,
@@ -581,7 +635,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         remote(() => api.putSettings(stateRef.current.settings));
       }, 600);
     }
-  }, [state, now, toasts, syncError, update, send, sync, remote, mergeTrip, mergeLunch, pushToast]);
+  }, [state, now, toasts, syncError, update, send, sync, remote, mergeTrip, mergeLunch, pushToast, petEvent]);
 
   return <Ctx.Provider value={app}>{children}</Ctx.Provider>;
 }

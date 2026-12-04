@@ -358,11 +358,12 @@ export function plannedSavingsNotifications(
 }
 
 // ---------- 通知文（読み上げ向けの短文。テンプレートのルールに合わせる） ----------
+// キャラの声を少しだけ混ぜる（docs/savings-game-layer-design.md 9章）
 
 export function savingsWeekly(v: { weekNo: number; amount: number }): RenderedNotification {
   return {
     kind: 'savings_weekly',
-    title: `今週の貯金は${formatYenExact(v.amount)}です`,
+    title: `今週のごはんは${formatYenExact(v.amount)}です`,
     body: `第${v.weekNo}週です。貯金したら記録してください。`,
     url: `/savings?week=${v.weekNo}`,
     actions: ['貯金した'],
@@ -372,24 +373,21 @@ export function savingsWeekly(v: { weekNo: number; amount: number }): RenderedNo
 export function savingsFollowup(v: { weekNo: number; amount: number }): RenderedNotification {
   return {
     kind: 'savings_followup',
-    title: '今週の貯金、まだ記録がありません',
+    title: 'ごはん、まだみたいです',
     body: `第${v.weekNo}週の${formatYenExact(v.amount)}です。`,
     url: `/savings?week=${v.weekNo}`,
     actions: ['貯金した', '今週はスキップ'],
   };
 }
 
-const MILESTONE_PHRASE: Record<SavingsMilestone, string> = {
-  25: '4分の1',
-  50: '半分',
-  75: '4分の3',
-  100: '目標額',
-};
+/** キャラの名前（名前を付けていなければ初期値） */
+const petName = (name?: string) => (name && name.trim()) || 'こがねまる';
 
-export function savingsMilestone(v: { milestone: SavingsMilestone; total: number }): RenderedNotification {
+/** 節目。25/50/75% は進化、100%（52週すべて済）はレジェンドフォーム */
+export function savingsMilestone(v: { milestone: SavingsMilestone; total: number; petName?: string }): RenderedNotification {
   return {
     kind: 'savings_milestone',
-    title: v.milestone === 100 ? '貯金が目標額に届きました' : `貯金が${MILESTONE_PHRASE[v.milestone]}まできました`,
+    title: v.milestone === 100 ? `${petName(v.petName)}がレジェンドフォームになりました` : `${petName(v.petName)}が進化しそうです`,
     body: `累計${formatYenExact(v.total)}です。`,
     url: '/savings',
     actions: [],
@@ -399,7 +397,7 @@ export function savingsMilestone(v: { milestone: SavingsMilestone; total: number
 export function savingsComplete(v: { total: number }): RenderedNotification {
   return {
     kind: 'savings_complete',
-    title: '52週完走です',
+    title: '卒業のときがきました',
     body: `合計${formatYenExact(v.total)}貯まりました。`,
     url: '/savings',
     actions: [],

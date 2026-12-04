@@ -6,3 +6,4 @@ export * from './rules';
 export * from './lunch';
 export * from './settings';
 export * from './savings';
+export * from './savingsGame';

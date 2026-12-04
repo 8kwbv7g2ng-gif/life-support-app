@@ -4,9 +4,21 @@
 //   開始・記録・設定変更・送信のたびに作り直す（syncReminders）。IDは週と種類で決まるので重複しない
 // - 送信直前の判定（優先度3・静かな時間帯・1日の上限・今日はお休み）は NotificationService.deliver が行う
 // - 節目・完走は、記録 API の中で判定してすぐに送る（今日はお休みの対象外）
+// - ゲーム層（docs/savings-game-layer-design.md）：キャラ（savings_pets）となでる・アイテム。
+//   ステージ・分岐・なかよし度・ポイントは記録から共有の純粋関数（savingsGame.ts）で計算する
 import type pg from 'pg';
 import {
+  PET_DEFAULT_NAME,
+  albumEntry,
   amountForWeek,
+  applyEquip,
+  buildZukan,
+  canPat,
+  itemAvailability,
+  itemById,
+  petView,
+  pointsEarned,
+  recordEffects,
   canRecordWeek,
   firstSavingsDate,
   newMilestones,
@@ -20,6 +32,8 @@ import {
   serviceDate,
   shiftStartForWeekday,
   summarize,
+  type PetState,
+  type PetView,
   type RenderedNotification,
   type SavingsChallenge,
   type SavingsEntryStatus,
@@ -27,6 +41,7 @@ import {
   type SavingsMode,
   type SavingsStart,
   type SavingsView,
+  type Zukan,
 } from '@life-support/shared';
 import { withTx } from '../db';
 import { HttpError } from '../errors';
@@ -68,7 +83,12 @@ export interface SavingsCurrent {
   upcoming: { kind: 'savings_weekly' | 'savings_followup'; weekNo: number; at: string }[];
   /** 終わったチャレンジ（新しい順・最大3件） */
   ended: EndedChallenge[];
+  /** 実施中のチャレンジのキャラ（ゲーム層） */
+  pet: PetView | null;
 }
+
+/** 記録の演出（ごはん・進化） */
+export type RecordEffects = ReturnType<typeof recordEffects>;
 
 export interface Celebration {
   kind: 'savings_milestone' | 'savings_complete';
@@ -101,12 +121,16 @@ export class SavingsService {
         return { id: e.id, mode: e.mode, baseAmount: e.baseAmount, status: e.status, startedOn: e.startedOn, endedAt: e.endedAt, total: s.total, doneWeeks: s.doneWeeks };
       }),
     );
-    if (!c) return { current: null, upcoming: [], ended };
+    if (!c) return { current: null, upcoming: [], ended, pet: null };
     const entries = await rs.listEntries(pool, c.id);
+    const today = serviceDate(now);
+    const view = savingsView(c, entries, today);
+    const pet = (await rs.getPet(pool, c.id)) ?? defaultPet();
     return {
-      current: savingsView(c, entries, serviceDate(now)),
+      current: view,
       upcoming: plannedSavingsNotifications(c, entries, now).map((p) => ({ kind: p.kind, weekNo: p.weekNo, at: p.at.toISOString() })),
       ended,
+      pet: petView(c, entries, pet, today, view.summary),
     };
   }
 
@@ -118,6 +142,7 @@ export class SavingsService {
       const first = firstSavingsDate(serviceDate(now), input.weekday, input.start);
       try {
         const ch = await rs.insertChallenge(c, { ...input, ...first }, now);
+        await rs.ensurePet(c, ch.id);
         this.log(`開始 ${ch.id}: ${ch.mode} ${ch.baseAmount}円 第1週 ${ch.startedOn}`);
       } catch (e) {
         if ((e as { code?: string }).code === '23505') throw alreadyActive();
@@ -156,14 +181,20 @@ export class SavingsService {
       await rs.endChallenge(c, ch.id, 'abandoned', now);
       const first = firstSavingsDate(serviceDate(now), ch.weekday, 'next');
       const next = await rs.insertChallenge(c, { mode: ch.mode, baseAmount: ch.baseAmount, notifyTime: ch.notifyTime, ...first }, now);
+      // 新しいたまごから。名前は引き継ぐ
+      await rs.ensurePet(c, next.id, (await rs.getPet(c, ch.id))?.name);
       this.log(`リセット ${ch.id} → ${next.id}`);
     });
     return this.current();
   }
 
   /** 週の記録（済・スキップ・取り消し）。節目・完走に届いたら、その場で通知する */
-  async record(weekNo: number, status: SavingsEntryStatus | 'none'): Promise<SavingsCurrent & { celebrations: Celebration[] }> {
+  async record(
+    weekNo: number,
+    status: SavingsEntryStatus | 'none',
+  ): Promise<SavingsCurrent & { celebrations: Celebration[] } & RecordEffects> {
     const now = this.d.clock();
+    let effects: RecordEffects = { feed: null, evolution: null };
     const immediate: { id: string; kind: Celebration['kind']; milestone?: SavingsMilestone; rendered: RenderedNotification }[] = [];
     await this.tx(async (c) => {
       const ch = await rs.getActiveChallenge(c, true);
@@ -175,7 +206,9 @@ export class SavingsService {
       if (status === 'none') await rs.deleteEntry(c, ch.id, weekNo);
       else await rs.upsertEntry(c, ch.id, weekNo, status, now);
       const after = summarize(ch, await rs.listEntries(c, ch.id));
+      effects = recordEffects(ch, weekNo, status, before, after);
       if (status === 'none') return;
+      const petName = (await rs.getPet(c, ch.id))?.name;
 
       // 完走：第52週を記録したとき（一度だけ）
       let completed = false;
@@ -189,7 +222,7 @@ export class SavingsService {
       }
       // 節目：新しく届いたものだけ（取り消して記録し直しても、同じ節目は二度送らない）
       for (const m of newMilestones(before, after)) {
-        const rendered = savingsMilestone({ milestone: m, total: after.total });
+        const rendered = savingsMilestone({ milestone: m, total: after.total, petName });
         const id = `savings:${ch.id}:milestone:${m}`;
         // 完走と 100% が同時なら、完走の通知にまとめる（読み上げが続けて2回鳴らないように）
         const merged = completed && m === 100;
@@ -204,7 +237,73 @@ export class SavingsService {
       const delivery = await this.d.notifications.deliver(it.id);
       celebrations.push({ kind: it.kind, milestone: it.milestone, rendered: it.rendered, delivery });
     }
-    return { ...(await this.current()), celebrations };
+    return { ...(await this.current()), celebrations, ...effects };
+  }
+
+  // ---------- キャラ（ゲーム層） ----------
+
+  /** なでる（1日1回・4:00区切り）。今日なでていれば 409 */
+  async pat(): Promise<SavingsCurrent> {
+    const today = serviceDate(this.d.clock());
+    await this.tx(async (c) => {
+      const { ch, pet } = await this.activePet(c);
+      if (!canPat(pet.lastPattedOn, today)) throw new HttpError(409, 'already_patted', '今日はもうなでました。また明日なでてください');
+      await rs.recordPat(c, ch.id, today);
+    });
+    return this.current();
+  }
+
+  async rename(name: string): Promise<SavingsCurrent> {
+    await this.tx(async (c) => {
+      const { ch } = await this.activePet(c);
+      await rs.renamePet(c, ch.id, name);
+    });
+    return this.current();
+  }
+
+  /** アイテムを手に入れる（ポイント交換。限定アイテムは節目に届けば 0P） */
+  async buy(itemId: string): Promise<SavingsCurrent> {
+    const now = this.d.clock();
+    const item = itemById(itemId);
+    if (!item) throw new HttpError(404, 'not_found', 'そのアイテムはありません');
+    await this.tx(async (c) => {
+      const { ch, pet } = await this.activePet(c);
+      const entries = await rs.listEntries(c, ch.id);
+      const balance = pointsEarned(ch, entries) - pet.items.reduce((sum, i) => sum + i.price, 0);
+      const avail = itemAvailability(item, { milestones: summarize(ch, entries).milestones, owned: pet.items, balance });
+      if (avail === 'owned') throw new HttpError(409, 'already_owned', `${item.name}はもう持っています`);
+      if (avail === 'locked') throw new HttpError(400, 'locked', `${item.name}は節目（${item.milestone}%）に届くと手に入ります`);
+      if (avail === 'short') throw new HttpError(400, 'not_enough_points', `ポイントが足りません（あと${item.price - balance}P）`);
+      await rs.insertPetItem(c, ch.id, item.id, item.price, now);
+    });
+    return this.current();
+  }
+
+  /** 着ける・置く／外す・しまう。帽子・アクセサリーは同じ種類を1つだけ */
+  async equip(itemId: string, equipped: boolean): Promise<SavingsCurrent> {
+    await this.tx(async (c) => {
+      const { ch, pet } = await this.activePet(c);
+      if (!pet.items.some((i) => i.itemId === itemId)) throw new HttpError(404, 'not_owned', 'そのアイテムは持っていません');
+      await rs.setPetItemsEquipped(c, ch.id, applyEquip(pet.items, itemId, equipped));
+    });
+    return this.current();
+  }
+
+  /** ずかん：卒業したフォーム、手に入れたアイテム（チャレンジをまたいで）、卒業アルバム */
+  async zukan(): Promise<Zukan> {
+    const pool = this.d.pool;
+    const challenges = await rs.listAllChallenges(pool);
+    const albums = await Promise.all(
+      challenges.map(async (ch) => albumEntry(ch, await rs.listEntries(pool, ch.id), (await rs.getPet(pool, ch.id)) ?? defaultPet())),
+    );
+    return buildZukan(albums, await rs.listAllItemIds(pool));
+  }
+
+  private async activePet(c: pg.PoolClient): Promise<{ ch: SavingsChallenge; pet: PetState }> {
+    const ch = await rs.getActiveChallenge(c, true);
+    if (!ch) throw new HttpError(404, 'no_active_challenge', '実施中のチャレンジがありません');
+    await rs.ensurePet(c, ch.id);
+    return { ch, pet: (await rs.getPet(c, ch.id, true))! };
   }
 
   /**
@@ -296,6 +395,10 @@ export class SavingsService {
     if (ch.status !== 'active') throw new HttpError(409, 'not_active', 'このチャレンジはもう終わっています');
     return ch;
   }
+}
+
+function defaultPet(): PetState {
+  return { name: PET_DEFAULT_NAME, patCount: 0, lastPattedOn: null, items: [] };
 }
 
 function alreadyActive() {

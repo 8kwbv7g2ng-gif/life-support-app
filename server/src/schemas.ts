@@ -169,3 +169,8 @@ export const savingsUpdateSchema = z
 
 /** none = 記録の取り消し */
 export const savingsEntrySchema = z.object({ status: z.enum(['done', 'skipped', 'none']) }).strict();
+
+// ---------- 貯金キャラ（ゲーム層） ----------
+
+export const petRenameSchema = z.object({ name: z.string().trim().min(1).max(12) }).strict();
+export const petEquipSchema = z.object({ equipped: z.boolean() }).strict();

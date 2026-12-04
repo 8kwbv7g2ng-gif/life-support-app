@@ -13,6 +13,9 @@ import { S6History } from './screens/S6History';
 import { S7Settings } from './screens/S7Settings';
 import { S8Templates } from './screens/S8Templates';
 import { S10Savings } from './screens/S10Savings';
+import { S11Room } from './screens/S11Room';
+import { S12Zukan } from './screens/S12Zukan';
+import { PetEventOverlay } from './components/PetEventOverlay';
 
 const NO_NAV = ['/onboarding', '/settings/templates'];
 
@@ -40,11 +43,14 @@ export function App() {
           <Route path="/settings" element={<S7Settings />} />
           <Route path="/settings/templates" element={<S8Templates />} />
           <Route path="/savings" element={<S10Savings />} />
+          <Route path="/savings/room" element={<S11Room />} />
+          <Route path="/savings/zukan" element={<S12Zukan />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
       <LunchScheduler />
       <Toasts />
+      <PetEventOverlay />
       {showNav && <BottomNav />}
     </div>
   );
