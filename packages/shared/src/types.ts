@@ -126,6 +126,10 @@ export type NotificationKind =
   | 'delay_late'
   | 'lunch'
   | 'lunch_continue'
+  | 'savings_weekly'
+  | 'savings_followup'
+  | 'savings_milestone'
+  | 'savings_complete'
   | 'test';
 
 export type Priority = 1 | 2 | 3 | 0; // 0 = テスト・確認表示（上限に数えない）

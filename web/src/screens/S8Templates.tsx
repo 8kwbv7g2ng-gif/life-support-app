@@ -9,6 +9,10 @@ import {
   delayMissed,
   KIND_LABEL,
   lunchSuggest,
+  savingsComplete,
+  savingsFollowup,
+  savingsMilestone,
+  savingsWeekly,
   testNotification,
   transferBefore,
 } from '@life-support/shared';
@@ -54,6 +58,11 @@ export function exampleNotifications(s: AppSettings): { timing: string; n: Rende
       timing: '反応がない日が3営業日続いたら、次の提案に付けて1回だけ届きます',
       n: lunchSuggest({ count: 3, freeFrom: s.lunch.windowStart, freeTo: s.lunch.windowEnd, raining: false, withContinueQuestion: true }),
     },
+    // 52週貯金チャレンジ（docs/savings-challenge-design.md 4章。例：増加型・基本額100円の第3週）
+    { timing: '52週貯金：貯金曜日の指定時刻に届きます', n: savingsWeekly({ weekNo: 3, amount: 300 }) },
+    { timing: '52週貯金：貯金日の2日後、その週が未記録のとき1回だけ届きます', n: savingsFollowup({ weekNo: 3, amount: 300 }) },
+    { timing: '52週貯金：記録して累計が25%・50%・75%・100%に届いたときに届きます', n: savingsMilestone({ milestone: 50, total: 68_900 }) },
+    { timing: '52週貯金：第52週を記録したときに届きます', n: savingsComplete({ total: 137_800 }) },
   ];
 }
 

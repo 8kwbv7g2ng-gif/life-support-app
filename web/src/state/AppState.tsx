@@ -4,6 +4,7 @@
 // - サーバー接続（VITE_API_MODE=server）：設定・移動・お休み・履歴はサーバーが正。ここは表示用の
 //   キャッシュで、起動時と30秒ごとにサーバーから読み直す。通知はサーバーが Web Push で送る。
 //   お昼の提案もサーバーが判定・送信し、画面は結果（GET /api/lunch/today）を表示して反応を送るだけ。
+// - 52週貯金：サーバー接続時はサーバー（/api/savings）が正。モックでは端末内に記録する（savingsLocal.ts）。
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DEFAULT_SETTINGS } from '../config/defaultSettings';
 import type {
@@ -16,6 +17,7 @@ import type {
   RenderedNotification,
   RouteOption,
   RouteQuery,
+  SavingsEntryStatus,
   ScheduledNotification,
   Shop,
   TripFeedback,
@@ -34,7 +36,15 @@ import {
   tripStateAt,
 } from '@life-support/shared';
 import { services, serverMode } from '../services';
-import { api, type LunchToday, type TripView } from '../services/api';
+import {
+  api,
+  type LunchToday,
+  type SavingsCelebration,
+  type SavingsCurrent,
+  type SavingsStartInput,
+  type TripView,
+} from '../services/api';
+import { emptySavingsLocal, localCurrent, localEnd, localRecord, localStart, localUpdate, type SavingsLocal } from './savingsLocal';
 
 const KEY = 'lsa-state-v1';
 
@@ -55,6 +65,10 @@ export interface PersistedState {
   lastQuery?: RouteQuery;
   sentCount: { date: string; count: number };
   pushPermissionAsked: boolean;
+  /** モック：52週貯金の記録 */
+  savingsLocal: SavingsLocal;
+  /** サーバー接続時：52週貯金の状態 */
+  savingsServer?: SavingsCurrent;
 }
 
 function seedHistory(): Pick<PersistedState, 'tripHistory' | 'lunchHistory'> {
@@ -109,6 +123,7 @@ function initialState(): PersistedState {
     searchResults: [],
     sentCount: { date: serviceDate(), count: 0 },
     pushPermissionAsked: false,
+    savingsLocal: emptySavingsLocal(),
     ...seedHistory(),
   };
 }
@@ -195,6 +210,14 @@ interface AppApi {
   resetAll(): void;
   send(n: RenderedNotification, opts?: { countable?: boolean }): Promise<void>;
   tripsToday: TripPlan[];
+  /** 52週貯金チャレンジ（実施中・予約中の通知・終わったもの） */
+  savings: SavingsCurrent;
+  /** 開始。失敗したら理由を返す */
+  startSavings(input: SavingsStartInput): Promise<string | null>;
+  updateSavings(patch: { weekday?: number; notifyTime?: string }): void;
+  endSavings(how: 'abandon' | 'complete' | 'reset'): void;
+  /** 週の記録（済・スキップ・取り消し）。節目・完走に届いたら知らせる */
+  recordSavings(weekNo: number, status: SavingsEntryStatus | 'none'): Promise<void>;
 }
 
 const Ctx = createContext<AppApi | null>(null);
@@ -225,13 +248,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const sync = useCallback(async () => {
     if (!serverMode) return;
     try {
-      const [settings, today, summary, history, lunch, blocked] = await Promise.all([
+      const [settings, today, summary, history, lunch, blocked, savings] = await Promise.all([
         api.getSettings(),
         api.tripsToday(),
         api.today(),
         api.history(14),
         api.lunchToday(),
         api.blockedShops(),
+        api.savingsCurrent(),
       ]);
       setState((s) => ({
         ...s,
@@ -245,6 +269,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         lunchToday: lunch.record ?? undefined,
         lunchHistory: history.lunches.filter((l) => l.date !== summary.serviceDate),
         blockedShops: blocked.shops,
+        savingsServer: savings,
       }));
       setSyncError(undefined);
     } catch (e) {
@@ -326,7 +351,62 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const app = useMemo<AppApi>(() => {
     const today = serviceDate();
+    const savings = serverMode
+      ? state.savingsServer ?? { current: null, upcoming: [], ended: [] }
+      : localCurrent(state.savingsLocal ?? emptySavingsLocal());
+    const savingsId = savings.current?.challenge.id;
+    const setSavings = (v: SavingsCurrent) => update((s) => ({ ...s, savingsServer: v }));
+    const updateLocal = (fn: (l: SavingsLocal) => SavingsLocal) =>
+      update((s) => ({ ...s, savingsLocal: fn(s.savingsLocal ?? emptySavingsLocal()) }));
+    const celebrate = (list: SavingsCelebration[]) => {
+      for (const c of list) {
+        // サーバー接続時は Web Push でも届く。画面を開いているので、画面にも出す
+        if (serverMode) pushToast(c.rendered, c.delivery?.status === 'sent' ? undefined : c.delivery?.reason);
+        else void send(c.rendered, { countable: true });
+      }
+    };
     return {
+      savings,
+      startSavings: async (input) => {
+        if (serverMode) {
+          try {
+            setSavings(await api.savingsStart(input));
+            return null;
+          } catch (e) {
+            return (e as Error).message;
+          }
+        }
+        try {
+          const next = localStart(stateRef.current.savingsLocal ?? emptySavingsLocal(), input);
+          updateLocal(() => next);
+          return null;
+        } catch (e) {
+          return (e as Error).message;
+        }
+      },
+      updateSavings: (patch) => {
+        if (!savingsId) return;
+        if (serverMode) remote(() => api.savingsUpdate(savingsId, patch)).then((r) => r && setSavings(r));
+        else updateLocal((l) => localUpdate(l, savingsId, patch));
+      },
+      endSavings: (how) => {
+        if (!savingsId) return;
+        if (serverMode) remote(() => api.savingsEnd(savingsId, how)).then((r) => r && setSavings(r));
+        else updateLocal((l) => localEnd(l, savingsId, how));
+      },
+      recordSavings: async (weekNo, status) => {
+        if (serverMode) {
+          const r = await remote(() => api.savingsRecord(weekNo, status));
+          if (r) {
+            setSavings({ current: r.current, upcoming: r.upcoming, ended: r.ended });
+            celebrate(r.celebrations);
+          }
+          return;
+        }
+        const { next, celebrations } = localRecord(stateRef.current.savingsLocal ?? emptySavingsLocal(), weekNo, status);
+        updateLocal(() => next);
+        celebrate(celebrations);
+      },
       state,
       now,
       toasts,
@@ -501,7 +581,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         remote(() => api.putSettings(stateRef.current.settings));
       }, 600);
     }
-  }, [state, now, toasts, syncError, update, send, sync, remote, mergeTrip, mergeLunch]);
+  }, [state, now, toasts, syncError, update, send, sync, remote, mergeTrip, mergeLunch, pushToast]);
 
   return <Ctx.Provider value={app}>{children}</Ctx.Provider>;
 }

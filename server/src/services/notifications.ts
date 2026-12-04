@@ -14,6 +14,7 @@ import {
 } from '@life-support/shared';
 import type { Queryable } from '../db';
 import * as repo from '../repo';
+import { reminderObsoleteReason } from '../repoSavings';
 import type { JobQueue } from './queue';
 import { toPayload, type PushGateway } from './push';
 
@@ -97,6 +98,11 @@ export class NotificationService {
 
       const trip = n.tripId ? await repo.getTrip(client, n.tripId) : null;
       if (trip?.state === 'stopped') return await finish('cancelled', '通知を止めた移動');
+
+      if (n.kind === 'savings_weekly' || n.kind === 'savings_followup') {
+        const obsolete = await reminderObsoleteReason(client, n.id);
+        if (obsolete) return await finish('cancelled', obsolete);
+      }
 
       const settings = await repo.getSettings(client, this.d.defaultSettings);
       const dayOff = await repo.getActiveDayOff(client, now);

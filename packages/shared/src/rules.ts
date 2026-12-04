@@ -25,10 +25,27 @@ export function priorityOf(kind: NotificationKind): Priority {
       return 2;
     case 'lunch':
     case 'lunch_continue':
+    case 'savings_weekly':
+    case 'savings_followup':
+    case 'savings_milestone':
+    case 'savings_complete':
       return 3;
     case 'test':
       return 0;
   }
+}
+
+/** お店提案の通知か（「お店提案だけお休み」の対象） */
+export function isLunchKind(kind: NotificationKind): boolean {
+  return kind === 'lunch' || kind === 'lunch_continue';
+}
+
+/**
+ * 「今日はお休み」の対象外の通知。貯金の節目・完走は、ユーザーが記録したその場で送るため
+ * （52週貯金 設計 4章「節目・完走は記録時のみなので対象外」）
+ */
+export function isDayOffExempt(kind: NotificationKind): boolean {
+  return kind === 'savings_milestone' || kind === 'savings_complete';
 }
 
 export interface SendContext {
@@ -47,8 +64,8 @@ export function decideSend(kind: NotificationKind, ctx: SendContext): SendDecisi
   const p = priorityOf(kind);
   if (p === 0) return { send: true };
 
-  if (ctx.dayOff) {
-    if (ctx.dayOff.scope === 'lunch_only' && p === 3) return { send: false, reason: '今日はお休み（お店提案だけ）' };
+  if (ctx.dayOff && !isDayOffExempt(kind)) {
+    if (ctx.dayOff.scope === 'lunch_only' && isLunchKind(kind)) return { send: false, reason: '今日はお休み（お店提案だけ）' };
     if (ctx.dayOff.scope === 'all') {
       if (p !== 1) return { send: false, reason: '今日はお休み（全部）' };
       if (!ctx.tripRegisteredAfterDayOff) return { send: false, reason: '今日はお休み（全部）。お休みの前に登録した移動' };

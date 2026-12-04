@@ -12,6 +12,7 @@ import { S5Lunch } from './screens/S5Lunch';
 import { S6History } from './screens/S6History';
 import { S7Settings } from './screens/S7Settings';
 import { S8Templates } from './screens/S8Templates';
+import { S10Savings } from './screens/S10Savings';
 
 const NO_NAV = ['/onboarding', '/settings/templates'];
 
@@ -38,6 +39,7 @@ export function App() {
           <Route path="/history" element={<S6History />} />
           <Route path="/settings" element={<S7Settings />} />
           <Route path="/settings/templates" element={<S8Templates />} />
+          <Route path="/savings" element={<S10Savings />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

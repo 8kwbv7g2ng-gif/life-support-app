@@ -206,6 +206,17 @@ export async function insertNotification(q: Queryable, n: NewNotification): Prom
   );
 }
 
+/** 同じIDがすでにあれば何もしない（一度だけ送る通知用）。入れたら true */
+export async function insertNotificationIfAbsent(q: Queryable, n: NewNotification): Promise<boolean> {
+  const { rowCount } = await q.query(
+    `INSERT INTO notifications (id, trip_id, kind, priority, station, service_date, scheduled_at, payload, status, skip_reason)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (id) DO NOTHING`,
+    [n.id, n.tripId ?? null, n.kind, n.priority, n.station ?? null, n.serviceDate, n.scheduledAt, n.payload,
+      n.status ?? 'scheduled', n.skipReason ?? null],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
 export async function getNotification(q: Queryable, id: string, forUpdate = false): Promise<StoredNotification | null> {
   const { rows } = await q.query<NotificationRow>(`SELECT * FROM notifications WHERE id = $1${forUpdate ? ' FOR UPDATE' : ''}`, [id]);
   return rows[0] ? toNotification(rows[0]) : null;

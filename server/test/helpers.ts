@@ -9,6 +9,7 @@ import { LunchService } from '../src/services/lunch';
 import { NotificationService } from '../src/services/notifications';
 import { FakePushGateway, type PushGateway } from '../src/services/push';
 import { FakeJobQueue, type JobQueue } from '../src/services/queue';
+import { SavingsService } from '../src/services/savings';
 import { TripService } from '../src/services/trips';
 
 export const TEST_DATABASE_URL =
@@ -41,8 +42,9 @@ export async function harness(start: Date, opts: { queue?: JobQueue; push?: Push
   const notifications = new NotificationService({ pool, queue, push, clock, defaultSettings, log: () => undefined });
   const trips = new TripService({ pool, notifications, clock, defaultSettings });
   const lunch = new LunchService({ pool, notifications, shops: opts.shops ?? new MockShopSearch(), clock, defaultSettings, log: () => undefined });
+  const savings = new SavingsService({ pool, notifications, clock, log: () => undefined });
   const app = createApp({
-    pool, trips, lunch, notifications, routes: notConfiguredRoutes,
+    pool, trips, lunch, savings, notifications, routes: notConfiguredRoutes,
     webToken: WEB, agentToken: AGENT, vapidPublicKey: 'test-public-key',
   });
   const req = async (method: string, path: string, body?: unknown, token: string | null = WEB) => {
@@ -53,7 +55,7 @@ export async function harness(start: Date, opts: { queue?: JobQueue; push?: Push
     return { status: res.status, json: text ? JSON.parse(text) : null };
   };
   return {
-    pool, queue, push, notifications, trips, lunch, app, req,
+    pool, queue, push, notifications, trips, lunch, savings, app, req,
     setNow: (d: Date) => { now = d; },
     close: () => pool.end(),
   };

@@ -203,3 +203,30 @@ input[type='range'] { padding: 0; accent-color: var(--primary); }
 .toast small { color: var(--warn); font-size: 0.75rem; }
 
 .mock-note { font-size: 0.8rem; color: var(--muted); border: 1px dashed var(--line); border-radius: 8px; padding: 6px 8px; margin: 10px 0 0; }
+
+/* ---- 52週貯金（S1 カード・S10） ---- */
+.savings-row { appearance: none; width: 100%; text-align: left; background: none; border: 0; color: var(--fg); font: inherit; padding: 4px 0; display: grid; gap: 2px; cursor: pointer; }
+.savings-row .amount { font-size: 1.5rem; font-weight: 700; }
+.progress { height: 12px; border-radius: 999px; background: var(--line); overflow: hidden; margin: 8px 0 12px; }
+.progress > div { height: 100%; background: var(--primary); }
+.stats { list-style: none; padding: 0; margin: 0 0 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.stats strong { font-size: 1.4rem; margin-right: 2px; }
+.stats small { display: block; color: var(--muted); }
+.week-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin: 8px 0; }
+.week-cell {
+  appearance: none; position: relative; min-height: 44px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--card); color: var(--fg); font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1;
+}
+.week-cell small { font-size: 0.75rem; }
+.week-cell.done { background: var(--primary); color: var(--primary-fg); border-color: var(--primary); }
+.week-cell.skipped { background: var(--line); color: var(--muted); }
+.week-cell.current { border: 3px solid var(--primary); }
+.week-cell.missed { border-style: dashed; border-color: var(--warn); }
+.week-cell.future { opacity: 0.45; }
+.week-cell.selected { outline: 3px solid var(--info); outline-offset: 1px; }
+.legend { list-style: none; padding: 0; margin: 4px 0 8px; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 0.8rem; color: var(--muted); }
+.legend li { display: flex; align-items: center; gap: 4px; }
+.legend .week-cell { min-height: 14px; width: 14px; display: inline-block; cursor: default; border-width: 1px; }
+.week-panel { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.field small.error { color: var(--danger); }

@@ -149,5 +149,9 @@ export const KIND_LABEL: Record<NotificationKind, string> = {
   delay_late: '遅延（到着が遅れる）',
   lunch: 'お店提案',
   lunch_continue: '続けるかの確認',
+  savings_weekly: '貯金（週次リマインド）',
+  savings_followup: '貯金（未記録フォロー）',
+  savings_milestone: '貯金（節目）',
+  savings_complete: '貯金（完走）',
   test: 'テスト通知',
 };
