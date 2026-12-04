@@ -9,7 +9,14 @@ import type {
   LunchFrequency,
   LunchReaction,
   LunchRecord,
+  RenderedNotification,
   RouteOption,
+  SavingsChallenge,
+  SavingsEntryStatus,
+  SavingsMilestone,
+  SavingsMode,
+  SavingsStart,
+  SavingsView,
   Shop,
   ScheduledNotification,
   TripFeedback,
@@ -45,6 +52,37 @@ export interface LunchToday {
     freeTo: string | null;
     nextEvent: { time: string; title: string; place?: string } | null;
   } | null;
+}
+
+/** 52週貯金チャレンジ（GET /api/savings/current）。モックでも同じ形を端末内で作る */
+export interface SavingsCurrent {
+  current: SavingsView | null;
+  upcoming: { kind: 'savings_weekly' | 'savings_followup'; weekNo: number; at: string }[];
+  ended: {
+    id: string;
+    mode: SavingsMode;
+    baseAmount: number;
+    status: SavingsChallenge['status'];
+    startedOn: string;
+    endedAt?: string;
+    total: number;
+    doneWeeks: number;
+  }[];
+}
+
+export interface SavingsCelebration {
+  kind: 'savings_milestone' | 'savings_complete';
+  milestone?: SavingsMilestone;
+  rendered: RenderedNotification;
+  delivery?: { status: string; reason?: string; delivered?: number };
+}
+
+export interface SavingsStartInput {
+  mode: SavingsMode;
+  baseAmount: number;
+  weekday: number;
+  notifyTime: string;
+  start: SavingsStart;
 }
 
 export type BlockedShop = { id: string; name: string; genre?: string };
@@ -99,4 +137,12 @@ export const api = {
     call<{ shops: BlockedShop[] }>('POST', '/lunch/blocked-shops', { id: shop.id, name: shop.name, genre: shop.genre }),
   unblockShop: (id: string) => call<{ shops: BlockedShop[] }>('DELETE', `/lunch/blocked-shops/${encodeURIComponent(id)}`),
   agentStatus: () => call<AgentStatus>('GET', '/agent-status'),
+  savingsCurrent: () => call<SavingsCurrent>('GET', '/savings/current'),
+  savingsStart: (input: SavingsStartInput) => call<SavingsCurrent>('POST', '/savings/challenges', input),
+  savingsUpdate: (id: string, patch: { weekday?: number; notifyTime?: string }) =>
+    call<SavingsCurrent>('PATCH', `/savings/challenges/${encodeURIComponent(id)}`, patch),
+  savingsEnd: (id: string, how: 'abandon' | 'complete' | 'reset') =>
+    call<SavingsCurrent>('POST', `/savings/challenges/${encodeURIComponent(id)}/${how}`),
+  savingsRecord: (weekNo: number, status: SavingsEntryStatus | 'none') =>
+    call<SavingsCurrent & { celebrations: SavingsCelebration[] }>('PUT', `/savings/entries/${weekNo}`, { status }),
 };

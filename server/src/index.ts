@@ -13,6 +13,7 @@ import { LunchService } from './services/lunch';
 import { NotificationService } from './services/notifications';
 import { DisabledPushGateway, WebPushGateway } from './services/push';
 import { PgBossQueue } from './services/queue';
+import { SavingsService } from './services/savings';
 import { TripService } from './services/trips';
 
 async function main() {
@@ -32,13 +33,21 @@ async function main() {
   // 店舗検索 API は未接続のため、モックの店を使う（ShopSearchProvider を差し替えれば本物になる）
   const lunch = new LunchService({ pool, notifications, shops: new MockShopSearch(), clock, defaultSettings });
 
+  const savings = new SavingsService({ pool, notifications, clock });
+
   await queue.work(config.schedulerPollSeconds, async ({ notificationId }, jobId) => {
     await notifications.deliver(notificationId, jobId);
+    // 貯金の週次・フォローを送ったら、次の週の分を予約する
+    if (notificationId.startsWith('savings:')) await savings.tick();
   });
   // お昼の判定ジョブ。1分ごとに見て、判定の時刻（時間帯の開始・30分後・60分後）が来た回だけ判定する
   const lunchTick = () => lunch.tick().catch((e) => console.error('[lunch]', e));
   const lunchTimer = setInterval(lunchTick, config.lunchTickSeconds * 1000);
   void lunchTick();
+  // 貯金の予約の見直し（送信後にも作り直すが、取りこぼしの保険として定期的にも見る）
+  const savingsTick = () => savings.tick().catch((e) => console.error('[savings]', e));
+  const savingsTimer = setInterval(savingsTick, config.savingsTickSeconds * 1000);
+  void savingsTick();
   const recovered = await notifications.reconcile();
   if (recovered) console.log(`[notify] ジョブのない予約を ${recovered} 件拾い直しました`);
 
@@ -46,6 +55,7 @@ async function main() {
     pool,
     trips,
     lunch,
+    savings,
     notifications,
     routes: notConfiguredRoutes,
     webToken: config.webToken,
@@ -59,6 +69,7 @@ async function main() {
 
   const shutdown = async () => {
     clearInterval(lunchTimer);
+    clearInterval(savingsTimer);
     server.close();
     await queue.stop();
     await pool.end();

@@ -9,6 +9,7 @@ import type { DayOffScope, TripPlan } from '@life-support/shared';
 import { useLunchStatus } from './lunchStatus';
 import { FeedbackButtons } from './FeedbackButtons';
 import { isPending } from './notificationStatus';
+import { SavingsCard } from './SavingsCard';
 
 export const TRIP_STATE_LABEL: Record<TripPlan['state'], { text: string; tone: 'info' | 'ok' | 'neutral' | 'warn' }> = {
   scheduled: { text: '予約済み', tone: 'info' },
@@ -72,6 +73,8 @@ export function S1Home() {
           <span aria-hidden>›</span>
         </Link>
       </Card>
+
+      <SavingsCard />
 
       {awaitingFeedback.map((t) => (
         <Card key={t.tripId} title="今日の移動はどうでしたか">

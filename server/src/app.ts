@@ -11,12 +11,14 @@ import * as s from './schemas';
 import type { NotificationService } from './services/notifications';
 import type { TripService } from './services/trips';
 import type { LunchService } from './services/lunch';
+import type { SavingsService } from './services/savings';
 import type { RouteSearchProvider } from './services/external';
 
 export interface AppDeps {
   pool: pg.Pool;
   trips: TripService;
   lunch: LunchService;
+  savings: SavingsService;
   notifications: NotificationService;
   routes: RouteSearchProvider;
   webToken: string;
@@ -143,6 +145,20 @@ export function createApp(d: AppDeps) {
   web.get('/lunch/blocked-shops', async (c) => c.json({ shops: await d.lunch.blocked() }));
   web.post('/lunch/blocked-shops', async (c) => c.json({ shops: await d.lunch.block(await body(c, s.blockShopSchema)) }, 201));
   web.delete('/lunch/blocked-shops/:id', async (c) => c.json({ shops: await d.lunch.unblock(c.req.param('id')) }));
+
+  // 52週貯金チャレンジ（docs/savings-challenge-design.md 5章）
+  web.get('/savings/current', async (c) => c.json(await d.savings.current()));
+  web.post('/savings/challenges', async (c) => c.json(await d.savings.start(await body(c, s.savingsStartSchema)), 201));
+  web.patch('/savings/challenges/:id', async (c) =>
+    c.json(await d.savings.update(c.req.param('id'), await body(c, s.savingsUpdateSchema))));
+  web.post('/savings/challenges/:id/abandon', async (c) => c.json(await d.savings.end(c.req.param('id'), 'abandoned')));
+  web.post('/savings/challenges/:id/complete', async (c) => c.json(await d.savings.end(c.req.param('id'), 'completed')));
+  web.post('/savings/challenges/:id/reset', async (c) => c.json(await d.savings.reset(c.req.param('id'))));
+  web.put('/savings/entries/:weekNo', async (c) => {
+    const weekNo = z.coerce.number().int().min(1).max(52).parse(c.req.param('weekNo'));
+    const { status } = await body(c, s.savingsEntrySchema);
+    return c.json(await d.savings.record(weekNo, status));
+  });
 
   // ---------- 相方エージェント向け ----------
   const agent = new Hono();

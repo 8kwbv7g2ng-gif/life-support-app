@@ -16,6 +16,8 @@ const schema = z.object({
   CORS_ORIGIN: z.string().optional(),
   SCHEDULER_POLL_SECONDS: z.coerce.number().min(0.5).default(2),
   LUNCH_TICK_SECONDS: z.coerce.number().min(5).max(120).default(60),
+  // 貯金チャレンジの予約の見直し間隔（送信後にも見直すので、取りこぼしの保険）
+  SAVINGS_TICK_SECONDS: z.coerce.number().min(30).max(3600).default(600),
 });
 
 export interface Config {
@@ -28,6 +30,7 @@ export interface Config {
   corsOrigin?: string;
   schedulerPollSeconds: number;
   lunchTickSeconds: number;
+  savingsTickSeconds: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -47,5 +50,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     corsOrigin: e.CORS_ORIGIN,
     schedulerPollSeconds: e.SCHEDULER_POLL_SECONDS,
     lunchTickSeconds: e.LUNCH_TICK_SECONDS,
+    savingsTickSeconds: e.SAVINGS_TICK_SECONDS,
   };
 }

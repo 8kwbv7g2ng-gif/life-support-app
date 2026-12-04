@@ -146,3 +146,26 @@ export const lunchReactionSchema = z.discriminatedUnion('reaction', [
 export const lunchContinueSchema = z.object({ answer: z.enum(['continue', 'twice_weekly', 'off']) });
 
 export const blockShopSchema = z.object({ id: z.string().min(1), name: z.string().min(1), genre: z.string().optional() });
+
+// ---------- 52週貯金チャレンジ ----------
+
+export const savingsStartSchema = z
+  .object({
+    mode: z.enum(['increment', 'decrement', 'flat']),
+    baseAmount: z.number().int().min(1).max(10_000),
+    weekday: z.number().int().min(0).max(6).default(6),
+    notifyTime: hhmm.default('09:00'),
+    start: z.enum(['next', 'today']).default('next'),
+  })
+  .strict();
+
+/** 実施中に変えられるのは曜日と通知時刻だけ（方式・基本額は記録がぶれるので変えない） */
+export const savingsUpdateSchema = z
+  .object({
+    weekday: z.number().int().min(0).max(6).optional(),
+    notifyTime: hhmm.optional(),
+  })
+  .strict();
+
+/** none = 記録の取り消し */
+export const savingsEntrySchema = z.object({ status: z.enum(['done', 'skipped', 'none']) }).strict();

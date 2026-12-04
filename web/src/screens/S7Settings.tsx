@@ -1,9 +1,10 @@
 // S7 設定 画面設計 2章。詳細設計 1章の項目を「共通／乗り換え通知／お店提案」の3グループで並べる
-import { useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { useApp } from '../state/AppState';
 import { Badge, Card, MockNote, PageHeader } from '../components/ui';
 import { GenreChips } from './S0Onboarding';
+import { SavingsSettings } from './SavingsSettings';
 import {
   isStandalone,
   notificationPermission,
@@ -40,6 +41,12 @@ export function S7Settings() {
   const [subMsg, setSubMsg] = useState<string | null>(null);
 
   const list = (v: string) => v.split(/[、,\s]+/).filter(Boolean);
+
+  // S10 などから「/settings#savings」で開いたとき、その項目まで送る
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView();
+  }, [hash]);
 
   return (
     <div>
@@ -174,6 +181,8 @@ export function S7Settings() {
           <input defaultValue={L.lunchEventWords.join('、')} onBlur={(e) => app.setLunchSettings({ lunchEventWords: list(e.target.value) })} />
         </Field>
       </Card>
+
+      <SavingsSettings />
 
       <Card title="通知文">
         <Link to="/settings/templates" className="btn block">通知文を確認する</Link>
