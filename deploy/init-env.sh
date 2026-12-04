@@ -18,6 +18,10 @@ command -v openssl >/dev/null || { echo 'openssl が必要です（sudo apt inst
 
 echo 'VAPID 鍵を作るため、サーバーのイメージをビルドします…'
 docker build -q -f server/Dockerfile -t life-support-server:latest . >/dev/null
+if ! docker run --rm life-support-server:latest test -f scripts/gen-vapid.ts; then
+  echo 'イメージに scripts/gen-vapid.ts がありません。.dockerignore が server/scripts を除外していないか確認してください（./deploy/check-image.sh --no-build で詳しく確かめられます）' >&2
+  exit 1
+fi
 VAPID="$(docker run --rm life-support-server:latest node --import tsx scripts/gen-vapid.ts)"
 
 umask 077
