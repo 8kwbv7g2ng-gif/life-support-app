@@ -1,10 +1,30 @@
-# Docker のビルドに送らないもの。鍵・トークン（.env 類）は絶対にイメージへ入れない
+# Docker のビルドに送らないもの。鍵・トークン（.env 類）は絶対にイメージへ入れない。
+#
+# 書き方の決まり（Docker の .dockerignore は .gitignore と違う）：
+# - パターンはビルドコンテキスト（リポジトリ直下）からのパスとして照合される
+# - どの階層でも除外したいものは「**/名前」と書く
+# - リポジトリ直下だけのものは「/名前」と書く（素の「名前」も直下だけに効くが、意図が読み取れるよう / を付ける）
+# - scripts・src・migrations・test のような一般的な名前を素で書かない（server/ 以下の必要なものを消しやすい）
+
+# 依存とビルド成果物（どの階層でも）
 **/node_modules
 **/dist
 **/*.tsbuildinfo
-.git
+
+# 鍵・トークン（どの階層でも）。ひな形（.example）だけは残す
 **/.env
 **/.env.*
 !**/.env.example
-!.env.prod.example
-backups
+!/.env.prod.example
+
+# リポジトリ直下だけ
+/.git
+/backups
+
+# イメージの実行に必要なもの。上の行や今後足す行で誤って消さないよう、最後に必ず含め直す
+# （.dockerignore は後に書いた行が優先される）
+!/server/src
+!/server/scripts
+!/server/migrations
+!/packages/shared/src
+!/docs/settings.json

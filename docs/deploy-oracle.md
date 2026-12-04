@@ -28,6 +28,7 @@ iPhone（ホーム画面に追加した PWA）
 | `deploy/prod.sh` | `docker compose -f docker-compose.prod.yml --env-file .env.prod` の短縮形 |
 | `deploy/smoke.sh` | 公開後の動作確認 |
 | `deploy/backup.sh` | データベースのバックアップ |
+| `deploy/check-image.sh` | サーバーのイメージに必要なファイル（`scripts/gen-vapid.ts` など）が入り、`.env` 類が入っていないかを確かめる |
 
 所要時間の目安：アカウント作成済みなら 1 時間ほど（初回ビルドに 5〜10 分）。
 
@@ -384,6 +385,7 @@ scp -i ~/Downloads/ssh-key-XXXX.key 'ubuntu@<IP>:life-support-app/backups/*.sql.
 | 証明書が取れない（Caddy のログに `challenge failed` など） | DuckDNS の IP がインスタンスの IP と同じか（`nslookup`）。セキュリティ・リストと iptables で 80 番が開いているか（2 章）。何度も失敗すると Let's Encrypt の回数制限にかかるので、直してから 1 時間ほど待つ |
 | `502` が返る | `./deploy/prod.sh ps` で server が `healthy` か。`./deploy/prod.sh logs server` で起動エラー（`.env.prod` の値の不足など）を見る |
 | 起動時に「〜を設定してください」と出る | `.env.prod` に必須の値がない |
+| `init-env.sh` や VAPID 鍵の生成で `Cannot find module '/app/server/scripts/gen-vapid.ts'` | イメージに必要なファイルが入っていない。`./deploy/check-image.sh` で確かめる。`.dockerignore` に `**/scripts` のようなどの階層にも効く行を足していないか確認する（末尾の `!/server/scripts` などで含め直している） |
 | 画面に「サーバーとつながりません」 | `WEB_API_TOKEN` を変えたあと `--build` していない。または server が止まっている |
 | 通知が届かない | 10 章の「届かないとき」 |
 | ディスクが足りない | `docker system df`、`docker image prune -f`。ログは 1 コンテナ 30MB までに制限してある |
